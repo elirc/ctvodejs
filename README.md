@@ -1,2 +1,39 @@
 # ctvodejs
-A TypeScript port of VTCode, built in reviewable vertical slices.
+
+A TypeScript port of [VTCode](https://github.com/vinhnx/VTCode), built as a sequence of reviewable vertical slices.
+
+> [!IMPORTANT]
+> This is an early port, not yet a feature-complete replacement. Follow the
+> [migration roadmap](docs/migration-roadmap.md) for current scope and parity.
+
+## Quick start
+
+Prerequisites: Node.js 22+ and pnpm 9+.
+
+```sh
+pnpm install
+pnpm check
+pnpm --filter ctvodejs start -- event-demo
+```
+
+The demo command emits JSON lifecycle events using the same wire names as
+VTCode's authoritative `ThreadEvent` contract.
+
+## Repository guide
+
+- `apps/cli` contains the end-user command-line application.
+- `packages/exec-events` owns the shared runtime event contract.
+- `docs/adr` records decisions that should survive individual pull requests.
+- `docs/migration-roadmap.md` maps Rust crates to planned TypeScript packages.
+- `CONTRIBUTING.md` explains the issue-to-PR workflow used by this project.
+
+## Status
+
+The port is developed in public-sized steps even while the repository is
+private. Each feature starts with an issue, lands through a focused pull
+request, and leaves an educational review trail for engineers learning GitHub.
+
+## License and attribution
+
+Licensed under Apache-2.0. This project is a derivative port of VTCode; see
+[NOTICE](NOTICE) for attribution.
