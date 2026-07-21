@@ -63,6 +63,14 @@ export function runCli(argv: string[], io: CliIo = processIo): number {
     const events: ThreadEvent[] = [
         { type: "thread.started", thread_id: "demo-thread" },
         {
+            type: "item.started",
+            item: { id: "message-1", type: "agent_message", text: "Starting the demo." },
+        },
+        {
+            type: "item.completed",
+            item: { id: "message-1", type: "agent_message", text: "Demo complete." },
+        },
+        {
             type: "thread.completed",
             thread_id: "demo-thread",
             session_id: "demo-session",

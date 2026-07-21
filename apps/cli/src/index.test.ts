@@ -24,6 +24,18 @@ describe("runCli", () => {
         expect(capture.stderr).toEqual([]);
         expect(capture.stdout.map((line) => JSON.parse(line))).toEqual([
             { type: "thread.started", thread_id: "demo-thread" },
+            {
+                type: "item.started",
+                item: {
+                    id: "message-1",
+                    type: "agent_message",
+                    text: "Starting the demo.",
+                },
+            },
+            {
+                type: "item.completed",
+                item: { id: "message-1", type: "agent_message", text: "Demo complete." },
+            },
             expect.objectContaining({
                 type: "thread.completed",
                 thread_id: "demo-thread",
