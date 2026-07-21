@@ -3,9 +3,15 @@ import { describe, expect, it } from "vitest";
 import {
     addUsage,
     cacheHitRate,
+    cacheSummary,
+    isSuccessfulCompletion,
+    isTerminalToolOutcome,
     parseThreadEvent,
+    parseVersionedThreadEvent,
     serializeThreadEvent,
+    toolOutcomeFromStatus,
     uncachedInputTokens,
+    wrapThreadEvent,
     type Usage,
 } from "./index.js";
 
@@ -25,7 +31,7 @@ describe("parseThreadEvent", () => {
     });
 
     it("rejects malformed known events", () => {
-        expect(() => parseThreadEvent({ type: "thread.started", thread_id: "" })).toThrow();
+        expect(() => parseThreadEvent({ type: "thread.started" })).toThrow();
     });
 
     it("round-trips an unknown event for forward compatibility", () => {
@@ -48,12 +54,45 @@ describe("parseThreadEvent", () => {
             }),
         ).toThrow();
     });
+
+    it("matches Rust String semantics by accepting empty strings", () => {
+        expect(parseThreadEvent({ type: "thread.started", thread_id: "" })).toEqual({
+            type: "thread.started",
+            thread_id: "",
+        });
+    });
+});
+
+describe("versioned events", () => {
+    it("wraps and parses the authoritative schema version", () => {
+        const versioned = wrapThreadEvent({ type: "thread.started", thread_id: "thread-1" });
+
+        expect(versioned.schema_version).toBe("0.8.0");
+        expect(parseVersionedThreadEvent(versioned)).toEqual(versioned);
+    });
+});
+
+describe("event outcome helpers", () => {
+    it("classifies completion and tool outcomes", () => {
+        expect(isSuccessfulCompletion("success")).toBe(true);
+        expect(isSuccessfulCompletion("cancelled")).toBe(false);
+        expect(isTerminalToolOutcome("followup")).toBe(false);
+        expect(isTerminalToolOutcome("permission_rejected")).toBe(true);
+        expect(toolOutcomeFromStatus("completed")).toBe("success");
+        expect(toolOutcomeFromStatus("failed")).toBe("error");
+        expect(() => toolOutcomeFromStatus("in_progress")).toThrow(
+            "in_progress status passed to completion event",
+        );
+    });
 });
 
 describe("usage helpers", () => {
     it("matches the Rust cache calculations", () => {
         expect(uncachedInputTokens(usage)).toBe(50);
         expect(cacheHitRate(usage)).toBe(0.4);
+        expect(cacheSummary(usage)).toBe(
+            "Cache: 40 cached / 100 total input (40.0% hit rate), 10 cache-creation, 50 uncached",
+        );
         expect(cacheHitRate({ ...usage, input_tokens: 0 })).toBeUndefined();
     });
 
