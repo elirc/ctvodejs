@@ -1,0 +1,22 @@
+# Migration roadmap
+
+The Rust application remains the behavioral reference until parity is proven.
+Each row should become one or more issues with a runnable vertical outcome.
+
+| Phase | Rust source | TypeScript target | Outcome | Status |
+| --- | --- | --- | --- | --- |
+| 1 | `vtcode-exec-events` | `@ctvodejs/exec-events` | Lifecycle event contract | In progress |
+| 2 | `vtcode-config` | `@ctvodejs/config` | Layered config loading and schema | Planned |
+| 3 | `vtcode-llm` | `@ctvodejs/llm` | Provider-neutral streaming API | Planned |
+| 4 | `vtcode-safety` + bash runner | `@ctvodejs/safety`, `@ctvodejs/exec` | Safe local command execution | Planned |
+| 5 | `vtcode-session-store` | `@ctvodejs/session-store` | Append-only event persistence | Planned |
+| 6 | `vtcode-mcp`, skills, indexer | matching packages | Tool and context ecosystem | Planned |
+| 7 | `vtcode-core` | `@ctvodejs/core` | Agent loop and orchestration | Planned |
+| 8 | `vtcode-ui` + binary | `apps/cli` | Interactive terminal experience | Planned |
+| 9 | ACP, A2A, eval, extensions | matching packages/apps | Integration parity | Planned |
+
+## Parity rule
+
+A phase is complete only when fixtures produced by the Rust implementation can
+be consumed by the TypeScript implementation (and vice versa where applicable),
+with differences documented in an ADR.
