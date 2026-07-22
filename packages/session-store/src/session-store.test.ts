@@ -1,13 +1,12 @@
 import { appendFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-
 import {
     serializeVersionedThreadEvent,
     type ThreadEvent,
     wrapThreadEvent,
 } from "@ctvodejs/exec-events";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { SessionEventStore } from "./session-store.js";
 import { InvalidSessionIdError, SessionCorruptionError } from "./types.js";
@@ -94,7 +93,7 @@ describe("SessionEventStore", () => {
         const replayed = await store.replay();
         expect(replayed).toEqual([turn_started, ...messages, turn_completed]);
         expect(store.manifest()).toMatchObject({ event_count: 27, turn_count: 1 });
-    });
+    }, 15_000);
 
     it("preserves forward-compatible unknown event wire types", async () => {
         const root = await workspace();

@@ -121,6 +121,7 @@ describe("loadConfig", () => {
         expect(loaded.config.mcp.providers).toEqual([
             {
                 name: "fixture",
+                transport: "stdio",
                 command: "node",
                 args: ["server.mjs"],
                 working_directory: ".",
@@ -131,6 +132,89 @@ describe("loadConfig", () => {
             },
         ]);
         expect(loaded.config.mcp.requirements.allowed_stdio_commands).toEqual(["node"]);
+    });
+
+    it("loads bounded HTTP provider metadata without resolving credentials", async () => {
+        const cwd = await temporaryDirectory();
+        const workspaceFile = join(cwd, "vtcode.toml");
+        await writeFile(
+            workspaceFile,
+            `[mcp]\n` +
+                `enabled = true\n` +
+                `[[mcp.providers]]\n` +
+                `name = "remote-tools"\n` +
+                `transport = "http"\n` +
+                `endpoint = "https://mcp.example.test/rpc"\n` +
+                `api_key_env = "MCP_API_KEY"\n` +
+                `max_concurrent_requests = 8\n` +
+                `[mcp.providers.http_headers]\n` +
+                `X-Tenant = "engineering"\n` +
+                `[mcp.providers.env_http_headers]\n` +
+                `X-Trace = "MCP_TRACE"\n`,
+            "utf8",
+        );
+
+        const loaded = await loadConfig({
+            cwd,
+            userConfigPath: false,
+            environment: { MCP_API_KEY: "must-not-be-read-by-config" },
+        });
+
+        expect(loaded.config.mcp.providers).toEqual([
+            {
+                name: "remote-tools",
+                transport: "http",
+                endpoint: "https://mcp.example.test/rpc",
+                api_key_env: "MCP_API_KEY",
+                protocol_version: "2025-11-25",
+                http_headers: { "X-Tenant": "engineering" },
+                env_http_headers: { "X-Trace": "MCP_TRACE" },
+                allow_loopback_http: false,
+                enabled: true,
+                max_concurrent_requests: 8,
+            },
+        ]);
+        expect(JSON.stringify(loaded.config)).not.toContain("must-not-be-read-by-config");
+    });
+
+    it("rejects unsafe HTTP provider shapes with source attribution", async () => {
+        const cwd = await temporaryDirectory();
+        const workspaceFile = join(cwd, "vtcode.toml");
+        await writeFile(
+            workspaceFile,
+            `[mcp]\n` +
+                `enabled = true\n` +
+                `[[mcp.providers]]\n` +
+                `name = "remote-tools"\n` +
+                `transport = "http"\n` +
+                `endpoint = "http://127.0.0.1:3000/mcp"\n` +
+                `protocol_version = "2024-11-05"\n`,
+            "utf8",
+        );
+
+        await expect(loadConfig({ cwd, userConfigPath: false, environment: {} })).rejects.toThrow(
+            `mcp.providers.0`,
+        );
+    });
+
+    it("rejects fields from the other provider transport", async () => {
+        const cwd = await temporaryDirectory();
+        const workspaceFile = join(cwd, "vtcode.toml");
+        await writeFile(
+            workspaceFile,
+            `[mcp]\n` +
+                `enabled = true\n` +
+                `[[mcp.providers]]\n` +
+                `name = "mixed"\n` +
+                `transport = "http"\n` +
+                `endpoint = "https://mcp.example.test/rpc"\n` +
+                `command = "node"\n`,
+            "utf8",
+        );
+
+        await expect(loadConfig({ cwd, userConfigPath: false, environment: {} })).rejects.toThrow(
+            "command: is not valid for HTTP transport",
+        );
     });
 
     it("rejects duplicate provider names with the responsible source", async () => {

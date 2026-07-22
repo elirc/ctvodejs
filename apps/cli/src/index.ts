@@ -25,7 +25,6 @@ import {
 import {
     canonicalMcpToolName,
     createStdioMcpTransport,
-    createStreamableHttpMcpTransport,
     MCP_PROTOCOL_VERSION,
     McpClient,
     McpConnectionManager,
@@ -84,7 +83,7 @@ Commands:
   llm-demo  Exercise provider-neutral streaming without external credentials.
   mcp-demo  Exercise MCP initialization, tool discovery, and a tool call offline.
   mcp-stdio-demo  Run the same MCP lifecycle across a policy-gated child process.
-  mcp-http-demo  Run the MCP lifecycle across a local Streamable HTTP fixture.
+  mcp-http-demo  Run configured MCP lifecycle across a local Streamable HTTP fixture.
   mcp-server-check  Explicitly connect, inspect, and close one configured MCP provider.
   provider-check  Validate provider credentials locally without making a request.
   skills-list  Discover and validate skill metadata without loading instructions.
@@ -253,6 +252,14 @@ async function runStreamableHttpMcpDemo(): Promise<McpDemoResult> {
         const chunks: Buffer[] = [];
         request.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
         request.on("end", () => {
+            if (
+                request.headers.authorization !== "Bearer demo-secret" ||
+                request.headers["x-demo"] !== "configured-header"
+            ) {
+                response.writeHead(401);
+                response.end();
+                return;
+            }
             if (request.method === "DELETE") {
                 delete_received = true;
                 response.writeHead(200);
@@ -327,14 +334,36 @@ async function runStreamableHttpMcpDemo(): Promise<McpDemoResult> {
         server.close();
         throw new Error("MCP HTTP demo could not bind its local fixture");
     }
-    const transport = createStreamableHttpMcpTransport(`http://127.0.0.1:${address.port}/mcp`, {
-        allow_loopback_http: true,
+    const config = mcpClientConfigSchema.parse({
+        enabled: true,
+        providers: [
+            {
+                name: "http-fixture",
+                transport: "http",
+                endpoint: `http://127.0.0.1:${address.port}/mcp`,
+                api_key_env: "CTVODE_HTTP_DEMO_TOKEN",
+                env_http_headers: { "X-Demo": "CTVODE_HTTP_DEMO_HEADER" },
+                allow_loopback_http: true,
+                max_concurrent_requests: 4,
+            },
+        ],
+        requirements: { allowed_stdio_commands: [] },
+        max_concurrent_connections: 1,
+        request_timeout_seconds: 5,
     });
-    const client = new McpClient({ server_name: "http-fixture", transport });
+    const manager = new McpConnectionManager({
+        config,
+        workspace_root: process.cwd(),
+        environment: {
+            CTVODE_HTTP_DEMO_TOKEN: "demo-secret",
+            CTVODE_HTTP_DEMO_HEADER: "configured-header",
+        },
+    });
     let demo_result: McpDemoResult;
     try {
-        await client.initialize();
-        const tools = await client.listTools();
+        const connection = await manager.connect("http-fixture");
+        const client = connection.client;
+        const tools = connection.tools;
         const echo_tool = tools.find((tool) => tool.name === "echo");
         if (echo_tool === undefined) throw new Error("MCP HTTP demo did not discover echo");
         const result = await client.callTool(echo_tool.name, {
@@ -350,7 +379,7 @@ async function runStreamableHttpMcpDemo(): Promise<McpDemoResult> {
             tool_name: canonicalMcpToolName(client.serverName(), echo_tool.name),
         };
     } finally {
-        await client.close();
+        await manager.close();
         await new Promise<void>((resolve) => server.close(() => resolve()));
     }
     if (!delete_received) throw new Error("MCP HTTP demo did not delete its session");
@@ -611,6 +640,7 @@ async function runConfiguredAgentMcpDemo(): Promise<AgentDemoResult> {
             providers: [
                 {
                     name: "fixture",
+                    transport: "stdio",
                     command: process.execPath,
                     args: [fixture_path, "normal"],
                 },

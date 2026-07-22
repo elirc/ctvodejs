@@ -18,6 +18,28 @@ const environmentValueSchema = z
     .string()
     .max(1_048_576)
     .refine((value) => !value.includes("\0"), { message: "must not contain NUL bytes" });
+const httpHeaderNameSchema = z
+    .string()
+    .min(1)
+    .max(256)
+    .regex(/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/u, "must be an HTTP field name");
+const httpHeaderValueSchema = z
+    .string()
+    .max(32_768)
+    .refine((value) => !/[\r\n\0]/u.test(value), {
+        message: "must not contain CR, LF, or NUL bytes",
+    });
+const mcpEndpointSchema = boundedTextSchema.max(8_192).refine(
+    (value) => {
+        try {
+            const protocol = new URL(value).protocol;
+            return protocol === "https:" || protocol === "http:";
+        } catch {
+            return false;
+        }
+    },
+    { message: "must be an absolute HTTP(S) URL" },
+);
 
 export const harnessConfigSchema = z
     .object({
@@ -61,9 +83,17 @@ export const dynamicContextConfigSchema = z
     })
     .loose();
 
+const mcpProviderCommonShape = {
+    name: boundedTextSchema.max(128),
+    enabled: z.boolean().default(true),
+    max_concurrent_requests: positiveCounterSchema.max(1_024).default(64),
+    startup_timeout_ms: positiveCounterSchema.max(30_000).optional(),
+};
+
 export const mcpStdioProviderConfigSchema = z
     .object({
-        name: boundedTextSchema.max(128),
+        ...mcpProviderCommonShape,
+        transport: z.literal("stdio").default("stdio"),
         command: boundedTextSchema,
         args: z
             .array(
@@ -77,16 +107,83 @@ export const mcpStdioProviderConfigSchema = z
         working_directory: boundedTextSchema.optional(),
         env: z.record(environmentNameSchema, environmentValueSchema).default({}),
         inherit_env: z.array(environmentNameSchema).max(256).default([]),
-        enabled: z.boolean().default(true),
-        max_concurrent_requests: positiveCounterSchema.max(1_024).default(64),
-        startup_timeout_ms: positiveCounterSchema.max(30_000).optional(),
     })
-    .loose();
+    .loose()
+    .superRefine((provider, context) => {
+        for (const field of [
+            "endpoint",
+            "api_key_env",
+            "protocol_version",
+            "http_headers",
+            "env_http_headers",
+            "allow_loopback_http",
+        ]) {
+            if (field in provider) {
+                context.addIssue({
+                    code: "custom",
+                    message: "is not valid for stdio transport",
+                    path: [field],
+                });
+            }
+        }
+    });
+
+export const mcpHttpProviderConfigSchema = z
+    .object({
+        ...mcpProviderCommonShape,
+        transport: z.literal("http"),
+        endpoint: mcpEndpointSchema,
+        api_key_env: environmentNameSchema.optional(),
+        protocol_version: z.literal("2025-11-25").default("2025-11-25"),
+        http_headers: z
+            .record(httpHeaderNameSchema, httpHeaderValueSchema)
+            .refine((headers) => Object.keys(headers).length <= 256, {
+                message: "must contain at most 256 headers",
+            })
+            .default({}),
+        env_http_headers: z
+            .record(httpHeaderNameSchema, environmentNameSchema)
+            .refine((headers) => Object.keys(headers).length <= 256, {
+                message: "must contain at most 256 headers",
+            })
+            .default({}),
+        allow_loopback_http: z.boolean().default(false),
+    })
+    .loose()
+    .superRefine((provider, context) => {
+        for (const field of ["command", "args", "working_directory", "env", "inherit_env"]) {
+            if (field in provider) {
+                context.addIssue({
+                    code: "custom",
+                    message: "is not valid for HTTP transport",
+                    path: [field],
+                });
+            }
+        }
+        let protocol: string | undefined;
+        try {
+            protocol = new URL(provider.endpoint).protocol;
+        } catch {
+            return;
+        }
+        if (protocol === "http:" && !provider.allow_loopback_http) {
+            context.addIssue({
+                code: "custom",
+                message: "must be true for a plain HTTP endpoint",
+                path: ["allow_loopback_http"],
+            });
+        }
+    });
+
+export const mcpProviderConfigSchema = z.union([
+    mcpHttpProviderConfigSchema,
+    mcpStdioProviderConfigSchema,
+]);
 
 export const mcpClientConfigSchema = z
     .object({
         enabled: z.boolean(),
-        providers: z.array(mcpStdioProviderConfigSchema).max(64),
+        providers: z.array(mcpProviderConfigSchema).max(64),
         requirements: z
             .object({
                 allowed_stdio_commands: z.array(boundedTextSchema).max(64),
@@ -138,6 +235,8 @@ export type HarnessConfig = z.infer<typeof harnessConfigSchema>;
 export type FullAutoConfig = z.infer<typeof fullAutoConfigSchema>;
 export type DynamicContextConfig = z.infer<typeof dynamicContextConfigSchema>;
 export type McpStdioProviderConfig = z.infer<typeof mcpStdioProviderConfigSchema>;
+export type McpHttpProviderConfig = z.infer<typeof mcpHttpProviderConfigSchema>;
+export type McpProviderConfig = z.infer<typeof mcpProviderConfigSchema>;
 export type McpClientConfig = z.infer<typeof mcpClientConfigSchema>;
 export type VTCodeConfig = z.infer<typeof vtcodeConfigSchema>;
 

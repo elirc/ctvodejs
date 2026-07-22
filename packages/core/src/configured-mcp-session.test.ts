@@ -1,4 +1,5 @@
 import { mkdtemp, rm } from "node:fs/promises";
+import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +18,7 @@ import { MemoryEventJournal } from "./journal.js";
 
 const fixture_path = fileURLToPath(new URL("../../mcp/fixtures/stdio-server.mjs", import.meta.url));
 const cleanup_paths: string[] = [];
+const http_servers = new Set<Server>();
 
 function mcpConfig(mode = "normal"): McpClientConfig {
     return {
@@ -24,6 +26,7 @@ function mcpConfig(mode = "normal"): McpClientConfig {
         providers: [
             {
                 name: "fixture",
+                transport: "stdio",
                 command: process.execPath,
                 args: [fixture_path, mode],
                 env: {},
@@ -107,7 +110,113 @@ async function workspace(): Promise<string> {
     return root;
 }
 
+async function configuredHttpFixture(): Promise<{
+    deleted: () => boolean;
+    endpoint: string;
+    request_headers: Array<{ authorization?: string; protocol?: string; session?: string }>;
+}> {
+    let delete_received = false;
+    const request_headers: Array<{
+        authorization?: string;
+        protocol?: string;
+        session?: string;
+    }> = [];
+    const server = createServer((request, response) => {
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+        request.on("end", () => {
+            request_headers.push({
+                authorization: request.headers.authorization,
+                protocol: request.headers["mcp-protocol-version"] as string | undefined,
+                session: request.headers["mcp-session-id"] as string | undefined,
+            });
+            if (
+                request.headers.authorization !== "Bearer configured-secret" ||
+                request.headers["x-trace"] !== "trace-secret"
+            ) {
+                response.writeHead(401);
+                response.end();
+                return;
+            }
+            if (request.method === "DELETE") {
+                delete_received = true;
+                response.writeHead(200);
+                response.end();
+                return;
+            }
+            const message = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+                id?: number;
+                method?: string;
+                params?: { arguments?: { message?: string } };
+            };
+            if (message.method === "notifications/initialized") {
+                response.writeHead(202);
+                response.end();
+                return;
+            }
+            const result =
+                message.method === "initialize"
+                    ? {
+                          protocolVersion: "2025-11-25",
+                          capabilities: { tools: {} },
+                          serverInfo: { name: "configured-http", version: "1.0.0" },
+                      }
+                    : message.method === "tools/list"
+                      ? {
+                            tools: [
+                                {
+                                    name: "echo",
+                                    description: "Echo configured HTTP input.",
+                                    inputSchema: {
+                                        type: "object",
+                                        properties: { message: { type: "string" } },
+                                        required: ["message"],
+                                    },
+                                },
+                            ],
+                        }
+                      : {
+                            content: [
+                                {
+                                    type: "text",
+                                    text: String(message.params?.arguments?.message ?? ""),
+                                },
+                            ],
+                        };
+            response.writeHead(200, {
+                "content-type": "application/json",
+                ...(message.method === "initialize"
+                    ? { "mcp-session-id": "configured-http-session" }
+                    : {}),
+            });
+            response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+        });
+    });
+    http_servers.add(server);
+    await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", () => resolve());
+    });
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("HTTP fixture failed");
+    return {
+        deleted: () => delete_received,
+        endpoint: `http://127.0.0.1:${address.port}/mcp`,
+        request_headers,
+    };
+}
+
 afterEach(async () => {
+    await Promise.all(
+        [...http_servers].map(
+            (server) =>
+                new Promise<void>((resolve) => {
+                    server.closeAllConnections();
+                    server.close(() => resolve());
+                }),
+        ),
+    );
+    http_servers.clear();
     await Promise.all(
         cleanup_paths
             .splice(0)
@@ -116,6 +225,80 @@ afterEach(async () => {
 });
 
 describe("runConfiguredMcpAgentSession", () => {
+    it("runs a configured HTTP provider through approval and session DELETE", async () => {
+        const fixture = await configuredHttpFixture();
+        const tool_name = canonicalMcpToolName("http-fixture", "echo");
+        const queue = queuedProvider([toolTurn(tool_name), finalTurn()]);
+        const journal = new MemoryEventJournal();
+        let manager: McpConnectionManager | undefined;
+
+        const result = await runConfiguredMcpAgentSession("Use configured HTTP echo", {
+            agent: {
+                thread_id: "thread-configured-http",
+                session_id: "session-configured-http",
+                model: "scripted-configured-http",
+                provider: queue.provider,
+                journal,
+            },
+            mcp_config: {
+                enabled: true,
+                providers: [
+                    {
+                        name: "http-fixture",
+                        transport: "http",
+                        endpoint: fixture.endpoint,
+                        api_key_env: "MCP_TOKEN",
+                        protocol_version: "2025-11-25",
+                        http_headers: {},
+                        env_http_headers: { "X-Trace": "MCP_TRACE" },
+                        allow_loopback_http: true,
+                        enabled: true,
+                        max_concurrent_requests: 4,
+                    },
+                ],
+                requirements: { allowed_stdio_commands: [] },
+                max_concurrent_connections: 1,
+                request_timeout_seconds: 2,
+            },
+            environment: { MCP_TOKEN: "configured-secret", MCP_TRACE: "trace-secret" },
+            provider_names: ["http-fixture"],
+            workspace_root: await workspace(),
+            request_approval: async () => "allow",
+            manager_factory: (options: McpConnectionManagerOptions) => {
+                manager = new McpConnectionManager(options);
+                return manager;
+            },
+        });
+
+        expect(result.outcome.type).toBe("final");
+        expect(queue.requests).toHaveLength(2);
+        expect(queue.requests[1]?.messages).toEqual(
+            expect.arrayContaining([
+                expect.objectContaining({ role: "tool", content: "hello configured agent" }),
+            ]),
+        );
+        expect(fixture.deleted()).toBe(true);
+        expect(fixture.request_headers[0]).toEqual({
+            authorization: "Bearer configured-secret",
+            protocol: undefined,
+            session: undefined,
+        });
+        expect(fixture.request_headers.at(-1)).toEqual({
+            authorization: "Bearer configured-secret",
+            protocol: "2025-11-25",
+            session: "configured-http-session",
+        });
+        expect(manager?.statuses()).toEqual([
+            {
+                enabled: true,
+                name: "http-fixture",
+                state: "disconnected",
+                transport: "http",
+            },
+        ]);
+        expect(JSON.stringify(journal.events)).not.toContain("configured-secret");
+    });
+
     it("runs config to spawn to approval to tool result to second model turn", async () => {
         const tool_name = canonicalMcpToolName("fixture", "echo");
         const queue = queuedProvider([toolTurn(tool_name), finalTurn()]);

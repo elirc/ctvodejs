@@ -28,7 +28,7 @@ When layers share a precedence, the later insertion wins.
 | `[context.dynamic]` | Dynamic context spooling and retention |
 | `[mcp]` | MCP client enablement and global connection/request bounds |
 | `[mcp.requirements]` | Exact stdio executable allowlist |
-| `[[mcp.providers]]` | Named, lazy stdio provider definitions |
+| `[[mcp.providers]]` | Named, lazy stdio or Streamable HTTP provider definitions |
 
 Unknown keys are preserved while the rest of the Rust configuration surface is
 ported. Known keys are validated strictly enough to prevent unsafe coercion.
@@ -51,6 +51,7 @@ allowed_stdio_commands = ["/absolute/path/to/node"]
 
 [[mcp.providers]]
 name = "local-tools"
+transport = "stdio" # optional for backwards compatibility
 command = "/absolute/path/to/node"
 args = ["./servers/local-tools.mjs"]
 working_directory = "."
@@ -72,11 +73,38 @@ Unlike the Rust source's optional enforcement switch, the TypeScript port
 always requires `command` to match `allowed_stdio_commands` exactly. A config
 file is data, not authorization to execute arbitrary programs.
 
-Streamable HTTP is currently available through the programmatic
-`createStreamableHttpMcpTransport` boundary and the offline `mcp-http-demo`, but
-is not yet accepted in `[[mcp.providers]]`. Keeping configuration wiring in a
-later slice makes its endpoint, header, and credential authority reviewable as
-a separate change.
+## MCP Streamable HTTP providers
+
+HTTP providers require an explicit transport tag. HTTPS is the default policy;
+plain HTTP additionally requires `allow_loopback_http = true` and the transport
+still rejects non-loopback hosts. The protocol is pinned to `2025-11-25`.
+
+```toml
+[[mcp.providers]]
+name = "remote-tools"
+transport = "http"
+endpoint = "https://tools.example.com/mcp"
+api_key_env = "MCP_API_KEY"
+protocol_version = "2025-11-25"
+max_concurrent_requests = 16
+
+[mcp.providers.http_headers]
+X-Tenant = "engineering"
+
+[mcp.providers.env_http_headers]
+X-Trace = "MCP_TRACE_ID"
+```
+
+The loader validates only environment variable names; values are resolved from
+the manager's injected environment when that provider is explicitly connected.
+A configured API-key variable is required and must be non-empty. Missing or
+empty optional env-backed headers are skipped. Literal and environment-backed
+headers cannot define the same case-insensitive field name. Reserved transport
+headers and invalid values fail before network I/O.
+
+Provider status exposes only name, enabled state, lifecycle state, and
+`transport = "stdio" | "http"`. It never includes endpoint, header, token,
+environment, or session values.
 
 ## Environment variables
 

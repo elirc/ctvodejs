@@ -3,12 +3,19 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { McpClientConfig, McpStdioProviderConfig } from "@ctvodejs/config";
+import type {
+    McpClientConfig,
+    McpHttpProviderConfig,
+    McpProviderConfig,
+    McpStdioProviderConfig,
+} from "@ctvodejs/config";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createMcpSessionCatalog, McpCatalogStartupError } from "./catalog.js";
 import { McpConnectionManager } from "./connection-manager.js";
+import { MCP_PROTOCOL_VERSION } from "./protocol.js";
 import { createStdioMcpTransport } from "./stdio-transport.js";
+import { TranscriptMcpTransport } from "./transcript-transport.js";
 
 const fixture_path = fileURLToPath(new URL("../fixtures/stdio-server.mjs", import.meta.url));
 const managers: McpConnectionManager[] = [];
@@ -16,6 +23,7 @@ const managers: McpConnectionManager[] = [];
 function provider(name: string, mode = "normal"): McpStdioProviderConfig {
     return {
         name,
+        transport: "stdio",
         command: process.execPath,
         args: [fixture_path, mode],
         env: {},
@@ -25,7 +33,22 @@ function provider(name: string, mode = "normal"): McpStdioProviderConfig {
     };
 }
 
-function config(providers: McpStdioProviderConfig[]): McpClientConfig {
+function httpProvider(name = "remote"): McpHttpProviderConfig {
+    return {
+        name,
+        transport: "http",
+        endpoint: "https://mcp.example.test/rpc",
+        api_key_env: "MCP_TOKEN",
+        protocol_version: MCP_PROTOCOL_VERSION,
+        http_headers: {},
+        env_http_headers: {},
+        allow_loopback_http: false,
+        enabled: true,
+        max_concurrent_requests: 8,
+    };
+}
+
+function config(providers: McpProviderConfig[]): McpClientConfig {
     return {
         enabled: true,
         providers,
@@ -36,14 +59,16 @@ function config(providers: McpStdioProviderConfig[]): McpClientConfig {
 }
 
 async function createManager(
-    providers: McpStdioProviderConfig[],
+    providers: McpProviderConfig[],
     create_transport: typeof createStdioMcpTransport = createStdioMcpTransport,
+    overrides: Partial<ConstructorParameters<typeof McpConnectionManager>[0]> = {},
 ): Promise<McpConnectionManager> {
     const workspace_root = await mkdtemp(path.join(tmpdir(), "ctvodejs-mcp-catalog-"));
     const manager = new McpConnectionManager({
         config: config(providers),
         workspace_root,
         create_transport,
+        ...overrides,
     });
     managers.push(manager);
     return manager;
@@ -54,6 +79,32 @@ afterEach(async () => {
 });
 
 describe("createMcpSessionCatalog", () => {
+    it("publishes one ordered catalog across HTTP and stdio providers", async () => {
+        const transcript = new TranscriptMcpTransport([
+            {
+                type: "request",
+                method: "initialize",
+                result: {
+                    protocolVersion: MCP_PROTOCOL_VERSION,
+                    capabilities: { tools: {} },
+                    serverInfo: { name: "remote", version: "1.0.0" },
+                },
+            },
+            { type: "notification", method: "notifications/initialized" },
+            { type: "request", method: "tools/list", result: { tools: [] } },
+        ]);
+        const manager = await createManager([provider("local"), httpProvider()], undefined, {
+            environment: { MCP_TOKEN: "secret" },
+            create_http_transport: () => transcript,
+        });
+
+        const catalog = await createMcpSessionCatalog(manager, ["remote", "local"]);
+
+        expect(catalog.map((entry) => entry.provider_name)).toEqual(["remote", "local"]);
+        expect(manager.statuses().map((status) => status.transport)).toEqual(["stdio", "http"]);
+        transcript.assertComplete();
+    });
+
     it("connects an explicitly ordered multi-provider catalog", async () => {
         const manager = await createManager([provider("second"), provider("first")]);
 
@@ -105,6 +156,26 @@ describe("createMcpSessionCatalog", () => {
         );
         expect(manager.statuses().every((status) => status.state === "disconnected")).toBe(true);
         expect(JSON.stringify(error)).not.toContain("cause");
+    });
+
+    it("rolls back stdio when an HTTP provider credential fails before transport creation", async () => {
+        const create_http_transport = vi.fn();
+        const manager = await createManager([provider("good"), httpProvider()], undefined, {
+            environment: {},
+            create_http_transport,
+        });
+
+        await expect(
+            createMcpSessionCatalog(manager, ["good", "remote"], {
+                max_parallel_connections: 2,
+            }),
+        ).rejects.toMatchObject({
+            diagnostics: expect.arrayContaining([
+                expect.objectContaining({ provider_name: "remote", kind: "startup_failed" }),
+            ]),
+        });
+        expect(create_http_transport).not.toHaveBeenCalled();
+        expect(manager.statuses().every((status) => status.state === "disconnected")).toBe(true);
     });
 
     it("applies one total deadline and cleans up timed-out startup", async () => {
