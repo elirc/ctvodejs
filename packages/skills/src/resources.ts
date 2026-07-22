@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { lstat, open, readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 
 import { SkillValidationError } from "./manifest.js";
@@ -118,6 +118,13 @@ export async function listSkillResources(
     const visit = async (segments: string[], kind: SkillResourceKind): Promise<void> => {
         throwIfCancelled(options.signal);
         const directoryPath = path.join(skillRoot, ...segments);
+        await rejectLinkedComponents(skillRoot, segments, options.signal);
+        const resolvedDirectory = await realpath(directoryPath);
+        if (!isWithin(skillRoot, resolvedDirectory)) {
+            throw new SkillValidationError(
+                `skill resource directory resolves outside its skill: ${posixPath(segments)}`,
+            );
+        }
         const entries = await readdir(directoryPath, { withFileTypes: true, encoding: "utf8" });
         for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
             throwIfCancelled(options.signal);
@@ -141,6 +148,12 @@ export async function listSkillResources(
             if (!stat.isFile() || stat.isSymbolicLink()) {
                 throw new SkillValidationError(
                     `skill resource changed during inventory: ${posixPath(entrySegments)}`,
+                );
+            }
+            const resolvedEntry = await realpath(entryPath);
+            if (!isWithin(skillRoot, resolvedEntry)) {
+                throw new SkillValidationError(
+                    `skill resource resolves outside its skill: ${posixPath(entrySegments)}`,
                 );
             }
             resources.push({
@@ -187,36 +200,48 @@ export async function readSkillResource(
     const skillRoot = await validatedSkillRoot(skill, options.signal);
     await rejectLinkedComponents(skillRoot, segments, options.signal);
     const candidatePath = path.join(skillRoot, ...segments);
-    const resolvedPath = await realpath(candidatePath);
-    throwIfCancelled(options.signal);
-    if (!isWithin(skillRoot, resolvedPath)) {
-        throw new SkillValidationError("skill resource resolves outside its skill directory");
-    }
-    const stat = await lstat(resolvedPath);
-    if (!stat.isFile() || stat.isSymbolicLink()) {
-        throw new SkillValidationError("skill resource must be a regular file");
-    }
-    const metadata: SkillResource = {
-        resource_path: posixPath(segments),
-        kind,
-        size_bytes: stat.size,
-    };
-    if (stat.size > maxReadBytes) {
-        throw new SkillValidationError(`skill resource exceeds ${maxReadBytes} bytes`);
-    }
-    const bytes = await readFile(resolvedPath, { signal: options.signal });
-    throwIfCancelled(options.signal);
-    if (bytes.length > maxReadBytes) {
-        throw new SkillValidationError(`skill resource exceeds ${maxReadBytes} bytes`);
-    }
-    if (bytes.includes(0)) return { ...metadata, encoding: "binary" };
+    const handle = await open(candidatePath, "r");
     try {
-        return {
-            ...metadata,
-            encoding: "utf8",
-            content: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+        const openedStat = await handle.stat();
+        const resolvedPath = await realpath(candidatePath);
+        throwIfCancelled(options.signal);
+        if (!isWithin(skillRoot, resolvedPath)) {
+            throw new SkillValidationError("skill resource resolves outside its skill directory");
+        }
+        const canonicalStat = await lstat(resolvedPath);
+        if (!canonicalStat.isFile() || canonicalStat.isSymbolicLink()) {
+            throw new SkillValidationError("skill resource must be a regular file");
+        }
+        if (
+            openedStat.ino !== canonicalStat.ino ||
+            openedStat.birthtimeMs !== canonicalStat.birthtimeMs
+        ) {
+            throw new SkillValidationError("skill resource changed while it was being opened");
+        }
+        const metadata: SkillResource = {
+            resource_path: posixPath(segments),
+            kind,
+            size_bytes: openedStat.size,
         };
-    } catch {
-        return { ...metadata, encoding: "binary" };
+        if (openedStat.size > maxReadBytes) {
+            throw new SkillValidationError(`skill resource exceeds ${maxReadBytes} bytes`);
+        }
+        const bytes = await handle.readFile({ signal: options.signal });
+        throwIfCancelled(options.signal);
+        if (bytes.length > maxReadBytes) {
+            throw new SkillValidationError(`skill resource exceeds ${maxReadBytes} bytes`);
+        }
+        if (bytes.includes(0)) return { ...metadata, encoding: "binary" };
+        try {
+            return {
+                ...metadata,
+                encoding: "utf8",
+                content: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+            };
+        } catch {
+            return { ...metadata, encoding: "binary" };
+        }
+    } finally {
+        await handle.close();
     }
 }
