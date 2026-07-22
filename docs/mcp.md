@@ -89,6 +89,18 @@ manager state before draining every starting or ready connection, so no new
 work can race into shutdown. Status snapshots expose only provider name,
 enabled state, transport kind, and lifecycle state—never environment data.
 
+`createMcpSessionCatalog` adds an atomic session boundary above the manager.
+Provider selection is explicit and unique, startup uses a bounded worker pool
+plus one total deadline, and any failure disconnects every selected provider
+before returning a secret-free diagnostic. Only a complete ordered catalog can
+be merged into model-facing tool definitions.
+
+`createMcpCatalogToolRegistry` verifies provider/client identity and rejects
+canonical collisions before publication. `runConfiguredMcpAgentSession` owns
+that catalog, approval-gated registry, agent loop, and teardown. Its outer
+`finally` closes the manager on success, denial, cancellation, malformed remote
+results, model failure, and initialization failure.
+
 ## Tool behavior
 
 - `tools/list` follows opaque `nextCursor` values and rejects repeated cursors
@@ -121,6 +133,7 @@ pnpm --filter ctvodejs start -- mcp-demo
 pnpm --filter ctvodejs start -- mcp-stdio-demo
 pnpm --filter ctvodejs start -- mcp-server-check local-tools ./vtcode.toml
 pnpm --filter ctvodejs start -- agent-mcp-demo
+pnpm --filter ctvodejs start -- agent-mcp-config-demo
 ```
 
 The command verifies this transcript without external services:
@@ -135,6 +148,8 @@ as one JSON object. `mcp-stdio-demo` performs the same lifecycle against the
 checked-in Node fixture through a real child process. `agent-mcp-demo` extends
 the in-memory transcript through model tool
 selection, explicit approval, linked tool output, and a second model request.
+`agent-mcp-config-demo` proves that same continuation through validated config,
+a real stdio child process, and automatic session-scoped teardown.
 
 ## Junior SWE review exercise
 
@@ -153,6 +168,8 @@ transcript test. Ask these questions at each boundary:
   removes it?
 - Can any decision other than `allow` reach `client.callTool`?
 - Do permission events persist before remote authority is exercised?
+- Can a partial provider catalog become visible to the model?
+- Does cleanup run in the reverse order of the ownership tree?
 
 HTTP transport, OAuth, resources, prompts, client features, connection pooling,
 and cache invalidation remain later slices.

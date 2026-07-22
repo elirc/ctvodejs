@@ -40,6 +40,23 @@ describe("ToolRegistry", () => {
         expect(registry.definitions()[0]?.function?.name).toBe("inspect");
     });
 
+    it("merges registries atomically and rejects collisions", () => {
+        const first = new ToolRegistry().register(tool("first"));
+        const second = new ToolRegistry().register(tool("second"));
+        first.merge(second);
+        expect(first.definitions().map((definition) => definition.function?.name)).toEqual([
+            "first",
+            "second",
+        ]);
+
+        const collision_target = new ToolRegistry().register(tool("same"));
+        const collision_source = new ToolRegistry().register(tool("new")).register(tool("same"));
+        expect(() => collision_target.merge(collision_source)).toThrow("already registered");
+        expect(
+            collision_target.definitions().map((definition) => definition.function?.name),
+        ).toEqual(["same"]);
+    });
+
     it("rejects malformed and non-object arguments before calling a handler", async () => {
         const execute = vi.fn();
         const registry = new ToolRegistry().register(tool("inspect", execute));

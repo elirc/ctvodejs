@@ -28,6 +28,7 @@ pnpm --filter ctvodejs start -- agent-demo "hello"
 pnpm --filter ctvodejs start -- agent-tools-demo README.md
 pnpm --filter ctvodejs start -- agent-skill-demo
 pnpm --filter ctvodejs start -- agent-mcp-demo
+pnpm --filter ctvodejs start -- agent-mcp-config-demo
 pnpm --filter ctvodejs start -- agent-command-demo deny custom-tool run
 pnpm --filter ctvodejs start -- agent-command-demo allow custom-tool run
 pnpm --filter ctvodejs start -- agent-write-demo create

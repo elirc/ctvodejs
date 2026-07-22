@@ -1,5 +1,5 @@
-import type { JsonValue, ToolCall, ToolDefinition } from "@ctvodejs/llm";
 import type { ThreadEvent } from "@ctvodejs/exec-events";
+import type { JsonValue, ToolCall, ToolDefinition } from "@ctvodejs/llm";
 
 export type ToolResultOutcome =
     | "cancelled"
@@ -80,6 +80,18 @@ export class ToolRegistry {
             throw new Error(`tool is already registered: ${name}`);
         }
         this.#tools.set(name, tool);
+        return this;
+    }
+
+    merge(other: ToolRegistry): this {
+        for (const name of other.#tools.keys()) {
+            if (this.#tools.has(name)) {
+                throw new Error(`tool is already registered: ${name}`);
+            }
+        }
+        for (const [name, tool] of other.#tools) {
+            this.#tools.set(name, tool);
+        }
         return this;
     }
 

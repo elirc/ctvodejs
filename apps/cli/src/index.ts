@@ -7,8 +7,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { loadConfig, type McpClientConfig } from "@ctvodejs/config";
-import { AgentSession, MemoryEventJournal } from "@ctvodejs/core";
+import { loadConfig, type McpClientConfig, mcpClientConfigSchema } from "@ctvodejs/config";
+import { AgentSession, MemoryEventJournal, runConfiguredMcpAgentSession } from "@ctvodejs/core";
 import { DryRunCommandExecutor } from "@ctvodejs/exec";
 import { serializeThreadEvent, type ThreadEvent } from "@ctvodejs/exec-events";
 import {
@@ -69,6 +69,7 @@ Usage:
   ctvodejs agent-tools-demo [path]
   ctvodejs agent-skill-demo
   ctvodejs agent-mcp-demo
+  ctvodejs agent-mcp-config-demo
   ctvodejs agent-command-demo <allow|deny> <program> [args...]
   ctvodejs agent-write-demo <create|replace|deny>
   ctvodejs agent-patch-demo
@@ -90,6 +91,7 @@ Commands:
   agent-tools-demo  Run an offline, workspace-contained read-tool continuation.
   agent-skill-demo  Exercise metadata advertisement and explicit skill activation offline.
   agent-mcp-demo  Exercise approval-gated MCP tool continuation offline.
+  agent-mcp-config-demo  Exercise a configured MCP subprocess through an agent turn.
   agent-command-demo  Exercise approval-gated command flow with a dry-run executor.
   agent-write-demo  Exercise previewed file writes in a disposable workspace.
   agent-patch-demo  Exercise a transactional multi-file patch in a disposable workspace.
@@ -423,6 +425,114 @@ async function runOfflineAgentMcpDemo(): Promise<AgentDemoResult> {
     } finally {
         await client.close();
     }
+}
+
+async function runConfiguredAgentMcpDemo(): Promise<AgentDemoResult> {
+    const fixture_path = fileURLToPath(
+        new URL("../../../packages/mcp/fixtures/stdio-server.mjs", import.meta.url),
+    );
+    const tool_name = canonicalMcpToolName("fixture", "echo");
+    const requests: LLMRequest[] = [];
+    const provider = queuedProvider(
+        [
+            new ScriptedProvider([
+                {
+                    event: {
+                        type: "tool_call.started",
+                        call_id: "configured-call",
+                        name: tool_name,
+                    },
+                },
+                {
+                    event: {
+                        type: "tool_call.delta",
+                        call_id: "configured-call",
+                        delta: JSON.stringify({ message: "hello from configured MCP" }),
+                    },
+                },
+                {
+                    event: {
+                        type: "done",
+                        response: {
+                            model: "scripted-configured-mcp-demo",
+                            finish_reason: "tool_calls",
+                            tool_references: [],
+                        },
+                    },
+                },
+            ]),
+            new ScriptedProvider([
+                {
+                    event: {
+                        type: "text.delta",
+                        delta: "Configured MCP agent continued after approval.",
+                    },
+                },
+                {
+                    event: {
+                        type: "done",
+                        response: {
+                            model: "scripted-configured-mcp-demo",
+                            finish_reason: "stop",
+                            tool_references: [],
+                        },
+                    },
+                },
+            ]),
+        ],
+        (request) => requests.push(request),
+    );
+    const session_id = `configured-mcp-agent-demo-${randomUUID()}`;
+    let approval_count = 0;
+    const result = await runConfiguredMcpAgentSession("Use the configured echo server", {
+        agent: {
+            thread_id: `thread-${randomUUID()}`,
+            session_id,
+            model: "scripted-configured-mcp-demo",
+            provider,
+            journal: new MemoryEventJournal(),
+        },
+        mcp_config: mcpClientConfigSchema.parse({
+            enabled: true,
+            providers: [
+                {
+                    name: "fixture",
+                    command: process.execPath,
+                    args: [fixture_path, "normal"],
+                },
+            ],
+            requirements: { allowed_stdio_commands: [process.execPath] },
+            max_concurrent_connections: 1,
+            request_timeout_seconds: 5,
+        }),
+        provider_names: ["fixture"],
+        workspace_root: process.cwd(),
+        request_approval: async (request) => {
+            if (
+                request.server_name !== "fixture" ||
+                request.remote_tool_name !== "echo" ||
+                request.arguments_value.message !== "hello from configured MCP"
+            ) {
+                throw new Error("configured MCP demo approval received an unexpected request");
+            }
+            approval_count += 1;
+            return "allow";
+        },
+    });
+    if (
+        result.outcome.type !== "final" ||
+        approval_count !== 1 ||
+        requests.length !== 2 ||
+        requests[1]?.messages.some(
+            (message) => message.role === "tool" && message.content === "hello from configured MCP",
+        ) !== true
+    ) {
+        throw new Error("configured MCP agent demo violated lifecycle ordering");
+    }
+    return {
+        content: result.outcome.result.response.content ?? "",
+        session_id,
+    };
 }
 
 async function runOfflineSkillDemo(): Promise<AgentDemoResult> {
@@ -1091,6 +1201,7 @@ export interface CliDependencies {
     runAgentToolsDemo?: (path: string) => Promise<AgentDemoResult>;
     runAgentSkillDemo?: () => Promise<AgentDemoResult>;
     runAgentMcpDemo?: () => Promise<AgentDemoResult>;
+    runAgentMcpConfigDemo?: () => Promise<AgentDemoResult>;
     runAgentCommandDemo?: (
         decision: CommandDemoDecision,
         program: string,
@@ -1119,6 +1230,7 @@ const defaultDependencies: CliDependencies = {
     runAgentToolsDemo: runOfflineToolsDemo,
     runAgentSkillDemo: runOfflineSkillDemo,
     runAgentMcpDemo: runOfflineAgentMcpDemo,
+    runAgentMcpConfigDemo: runConfiguredAgentMcpDemo,
     runAgentCommandDemo: runOfflineCommandDemo,
     runAgentWriteDemo: runOfflineWriteDemo,
     runAgentPatchDemo: runOfflinePatchDemo,
@@ -1381,6 +1493,19 @@ export async function runCli(
         if (positionals[0] === "agent-mcp-demo" && positionals.length === 1) {
             try {
                 const result = await (dependencies.runAgentMcpDemo ?? runOfflineAgentMcpDemo)();
+                io.stdout(result.content);
+                io.stdout(`Session: ${result.session_id}`);
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
+        if (positionals[0] === "agent-mcp-config-demo" && positionals.length === 1) {
+            try {
+                const result = await (
+                    dependencies.runAgentMcpConfigDemo ?? runConfiguredAgentMcpDemo
+                )();
                 io.stdout(result.content);
                 io.stdout(`Session: ${result.session_id}`);
                 return 0;

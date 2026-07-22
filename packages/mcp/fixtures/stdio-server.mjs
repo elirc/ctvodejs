@@ -61,11 +61,17 @@ function handleRequest(message) {
     }
 
     if (message.method === "initialize") {
-        respond(message.id, {
-            protocolVersion: "2025-11-25",
-            capabilities: { tools: { listChanged: true } },
-            serverInfo: { name: "ctvodejs-stdio-fixture", version: "1.0.0" },
-        });
+        const initialize = () =>
+            respond(message.id, {
+                protocolVersion: "2025-11-25",
+                capabilities: { tools: { listChanged: true } },
+                serverInfo: { name: "ctvodejs-stdio-fixture", version: "1.0.0" },
+            });
+        if (mode === "slow-initialize") {
+            setTimeout(initialize, 500);
+        } else {
+            initialize();
+        }
         return;
     }
     if (message.method === "tools/list") {
@@ -101,6 +107,10 @@ function handleRequest(message) {
         return;
     }
     if (message.method === "tools/call") {
+        if (mode === "malformed-tool-result") {
+            respond(message.id, { unexpected: true });
+            return;
+        }
         const name = message.params?.name;
         const argumentsValue = message.params?.arguments ?? {};
         if (name === "environment") {

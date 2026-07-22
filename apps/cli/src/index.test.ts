@@ -377,6 +377,34 @@ describe("runCli", () => {
         expect(capture.stdout[1]).toMatch(/^Session: mcp-agent-demo-/);
     });
 
+    it("runs configured MCP agent continuation through an injected boundary", async () => {
+        const capture = captureIo();
+        const runAgentMcpConfigDemo = vi.fn().mockResolvedValue({
+            content: "configured result",
+            session_id: "configured-session",
+        });
+
+        expect(
+            await runCli(["agent-mcp-config-demo"], capture.io, {
+                loadConfig: vi.fn(),
+                runAgentMcpConfigDemo,
+            }),
+        ).toBe(0);
+        expect(runAgentMcpConfigDemo).toHaveBeenCalledOnce();
+        expect(capture.stdout).toEqual(["configured result", "Session: configured-session"]);
+    });
+
+    it("runs the real configured MCP subprocess through agent approval", async () => {
+        const capture = captureIo();
+
+        expect(await runCli(["agent-mcp-config-demo"], capture.io, { loadConfig: vi.fn() })).toBe(
+            0,
+        );
+        expect(capture.stderr).toEqual([]);
+        expect(capture.stdout[0]).toBe("Configured MCP agent continued after approval.");
+        expect(capture.stdout[1]).toMatch(/^Session: configured-mcp-agent-demo-/);
+    });
+
     it("runs the approval command demo through an injected dry-run boundary", async () => {
         const capture = captureIo();
         const runAgentCommandDemo = vi.fn().mockResolvedValue({
