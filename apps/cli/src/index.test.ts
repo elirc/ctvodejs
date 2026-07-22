@@ -61,4 +61,12 @@ describe("runCli", () => {
         expect(loadConfig).toHaveBeenCalledWith({ workspaceConfigPath: "custom.toml" });
         expect(capture.stdout).toEqual(["Configuration valid (2 active layers)."]);
     });
+
+    it("runs the provider-neutral LLM demo offline", async () => {
+        const capture = captureIo();
+
+        expect(await runCli(["llm-demo"], capture.io)).toBe(0);
+        expect(capture.stderr).toEqual([]);
+        expect(capture.stdout).toEqual(["Provider-neutral streaming works."]);
+    });
 });
