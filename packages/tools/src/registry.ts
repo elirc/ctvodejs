@@ -1,6 +1,14 @@
 import type { JsonValue, ToolCall, ToolDefinition } from "@ctvodejs/llm";
+import type { ThreadEvent } from "@ctvodejs/exec-events";
 
-export type ToolResultOutcome = "cancelled" | "error" | "invalid_tool" | "success";
+export type ToolResultOutcome =
+    | "cancelled"
+    | "error"
+    | "followup"
+    | "invalid_tool"
+    | "permission_cancelled"
+    | "permission_rejected"
+    | "success";
 
 export interface ToolExecutionResult {
     content: string;
@@ -12,6 +20,7 @@ export interface ToolExecutionResult {
 export interface ToolContext {
     workspace_root: string;
     signal?: AbortSignal;
+    emit?: (event: ThreadEvent) => Promise<void> | void;
 }
 
 export interface RegisteredTool {

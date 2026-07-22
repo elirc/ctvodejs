@@ -22,6 +22,8 @@ pnpm --filter ctvodejs start -- session-list
 pnpm --filter ctvodejs start -- session-inspect <session-id>
 pnpm --filter ctvodejs start -- agent-demo "hello"
 pnpm --filter ctvodejs start -- agent-tools-demo README.md
+pnpm --filter ctvodejs start -- agent-command-demo deny custom-tool run
+pnpm --filter ctvodejs start -- agent-command-demo allow custom-tool run
 ```
 
 The demo command emits JSON lifecycle events using the same wire names as
@@ -37,7 +39,7 @@ VTCode's authoritative `ThreadEvent` contract.
 - `packages/exec` owns cancellable, policy-gated process execution.
 - `packages/session-store` owns append-only session events and rebuildable indexes.
 - `packages/core` owns the event-driven agent runtime and in-memory conversation state.
-- `packages/tools` owns typed tool registration and workspace-contained read operations.
+- `packages/tools` owns typed registration, contained reads, and approval-gated command tools.
 - `docs/adr` records decisions that should survive individual pull requests.
 - `docs/migration-roadmap.md` maps Rust crates to planned TypeScript packages.
 - `CONTRIBUTING.md` explains the issue-to-PR workflow used by this project.
