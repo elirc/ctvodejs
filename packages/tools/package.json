@@ -20,6 +20,7 @@
         "@ctvodejs/exec": "workspace:*",
         "@ctvodejs/exec-events": "workspace:*",
         "@ctvodejs/llm": "workspace:*",
+        "@ctvodejs/mcp": "workspace:*",
         "@ctvodejs/safety": "workspace:*",
         "@ctvodejs/skills": "workspace:*"
     }

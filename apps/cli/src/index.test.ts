@@ -4,6 +4,8 @@ import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { canonicalMcpToolName } from "@ctvodejs/mcp";
+
 import { runCli } from "./index.js";
 
 function captureIo() {
@@ -79,7 +81,7 @@ describe("runCli", () => {
         const runMcpDemo = vi.fn().mockResolvedValue({
             content: "fixture output",
             server_name: "fixture",
-            tool_name: "mcp::fixture::echo",
+            tool_name: canonicalMcpToolName("fixture", "echo"),
         });
 
         expect(await runCli(["mcp-demo"], capture.io, { loadConfig: vi.fn(), runMcpDemo })).toBe(0);
@@ -88,7 +90,7 @@ describe("runCli", () => {
             {
                 content: "fixture output",
                 server_name: "fixture",
-                tool_name: "mcp::fixture::echo",
+                tool_name: canonicalMcpToolName("fixture", "echo"),
             },
         ]);
     });
@@ -102,7 +104,7 @@ describe("runCli", () => {
             {
                 content: "hello from MCP",
                 server_name: "fixture",
-                tool_name: "mcp::fixture::echo",
+                tool_name: canonicalMcpToolName("fixture", "echo"),
             },
         ]);
     });
@@ -271,6 +273,32 @@ describe("runCli", () => {
         expect(capture.stderr).toEqual([]);
         expect(capture.stdout[0]).toContain("explicit read_skill continuation");
         expect(capture.stdout[1]).toMatch(/^Session: skill-demo-/);
+    });
+
+    it("runs approval-gated MCP continuation through an injected boundary", async () => {
+        const capture = captureIo();
+        const runAgentMcpDemo = vi.fn().mockResolvedValue({
+            content: "approved MCP continuation",
+            session_id: "mcp-agent-demo-1",
+        });
+
+        expect(
+            await runCli(["agent-mcp-demo"], capture.io, {
+                loadConfig: vi.fn(),
+                runAgentMcpDemo,
+            }),
+        ).toBe(0);
+        expect(runAgentMcpDemo).toHaveBeenCalledOnce();
+        expect(capture.stdout).toEqual(["approved MCP continuation", "Session: mcp-agent-demo-1"]);
+    });
+
+    it("runs the real approved MCP agent continuation fully offline", async () => {
+        const capture = captureIo();
+
+        expect(await runCli(["agent-mcp-demo"], capture.io, { loadConfig: vi.fn() })).toBe(0);
+        expect(capture.stderr).toEqual([]);
+        expect(capture.stdout[0]).toBe("Agent continued after one approved MCP call.");
+        expect(capture.stdout[1]).toMatch(/^Session: mcp-agent-demo-/);
     });
 
     it("runs the approval command demo through an injected dry-run boundary", async () => {

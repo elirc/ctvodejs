@@ -22,6 +22,7 @@ import {
     textMessage,
 } from "@ctvodejs/llm";
 import {
+    canonicalMcpToolName,
     MCP_PROTOCOL_VERSION,
     McpClient,
     mcpToolToDefinition,
@@ -38,6 +39,7 @@ import {
 import {
     createApplyPatchTool,
     createCommandTool,
+    createMcpToolRegistry,
     createReadOnlyToolRegistry,
     createReadSkillTool,
     createWriteFileTool,
@@ -62,6 +64,7 @@ Usage:
   ctvodejs agent-demo [prompt...]
   ctvodejs agent-tools-demo [path]
   ctvodejs agent-skill-demo
+  ctvodejs agent-mcp-demo
   ctvodejs agent-command-demo <allow|deny> <program> [args...]
   ctvodejs agent-write-demo <create|replace|deny>
   ctvodejs agent-patch-demo
@@ -80,6 +83,7 @@ Commands:
   agent-demo  Run one offline scripted agent turn and persist its lifecycle.
   agent-tools-demo  Run an offline, workspace-contained read-tool continuation.
   agent-skill-demo  Exercise metadata advertisement and explicit skill activation offline.
+  agent-mcp-demo  Exercise approval-gated MCP tool continuation offline.
   agent-command-demo  Exercise approval-gated command flow with a dry-run executor.
   agent-write-demo  Exercise previewed file writes in a disposable workspace.
   agent-patch-demo  Exercise a transactional multi-file patch in a disposable workspace.
@@ -167,10 +171,11 @@ async function runOfflineMcpDemo(): Promise<McpDemoResult> {
             throw new Error("MCP demo expected exactly one tool");
         }
         const definition = mcpToolToDefinition(client.serverName(), tool);
+        const tool_name = canonicalMcpToolName(client.serverName(), tool.name);
         const result = await client.callTool(tool.name, { message: "hello from MCP" });
         const firstContent = result.content[0];
         if (
-            definition.function?.name !== "mcp::fixture::echo" ||
+            definition.function?.name !== tool_name ||
             result.is_error ||
             firstContent?.type !== "text" ||
             firstContent.text !== "hello from MCP"
@@ -183,6 +188,167 @@ async function runOfflineMcpDemo(): Promise<McpDemoResult> {
             server_name: client.serverName(),
             tool_name: definition.function.name,
         };
+    } finally {
+        await client.close();
+    }
+}
+
+async function runOfflineAgentMcpDemo(): Promise<AgentDemoResult> {
+    const transport = new TranscriptMcpTransport([
+        {
+            type: "request",
+            method: "initialize",
+            result: {
+                protocolVersion: MCP_PROTOCOL_VERSION,
+                capabilities: { tools: {} },
+                serverInfo: { name: "fixture-server", version: "1.0.0" },
+            },
+        },
+        { type: "notification", method: "notifications/initialized" },
+        {
+            type: "request",
+            method: "tools/list",
+            result: {
+                tools: [
+                    {
+                        name: "echo",
+                        description: "Echo one approved message.",
+                        inputSchema: {
+                            type: "object",
+                            properties: { message: { type: "string" } },
+                            required: ["message"],
+                        },
+                    },
+                ],
+            },
+        },
+        {
+            type: "request",
+            method: "tools/call",
+            params: { name: "echo", arguments: { message: "hello through agent" } },
+            result: { content: [{ type: "text", text: "remote echo: hello through agent" }] },
+        },
+    ]);
+    const client = new McpClient({ server_name: "fixture", transport });
+    const session_id = `mcp-agent-demo-${randomUUID()}`;
+    try {
+        await client.initialize();
+        const tools = await client.listTools();
+        let approval_count = 0;
+        const registry = createMcpToolRegistry({
+            client,
+            tools,
+            request_approval: async (request) => {
+                if (
+                    request.server_name !== "fixture" ||
+                    request.remote_tool_name !== "echo" ||
+                    request.arguments_value.message !== "hello through agent"
+                ) {
+                    throw new Error("MCP demo approval did not receive the exact invocation");
+                }
+                approval_count += 1;
+                return "allow";
+            },
+        });
+        const tool_name = registry.definitions()[0]?.function?.name;
+        if (tool_name === undefined) throw new Error("MCP demo did not register its remote tool");
+        const requests: LLMRequest[] = [];
+        const provider = queuedProvider(
+            [
+                new ScriptedProvider([
+                    {
+                        event: {
+                            type: "tool_call.started",
+                            call_id: "call-mcp",
+                            name: tool_name,
+                        },
+                    },
+                    {
+                        event: {
+                            type: "tool_call.delta",
+                            call_id: "call-mcp",
+                            delta: JSON.stringify({ message: "hello through agent" }),
+                        },
+                    },
+                    {
+                        event: {
+                            type: "done",
+                            response: {
+                                model: "scripted-mcp-agent-demo",
+                                finish_reason: "tool_calls",
+                                tool_references: [],
+                            },
+                        },
+                    },
+                ]),
+                new ScriptedProvider([
+                    {
+                        event: {
+                            type: "text.delta",
+                            delta: "Agent continued after one approved MCP call.",
+                        },
+                    },
+                    {
+                        event: {
+                            type: "done",
+                            response: {
+                                model: "scripted-mcp-agent-demo",
+                                finish_reason: "stop",
+                                tool_references: [],
+                            },
+                        },
+                    },
+                ]),
+            ],
+            (request) => requests.push(request),
+        );
+        const journal = new MemoryEventJournal();
+        const session = await AgentSession.create({
+            thread_id: `thread-${randomUUID()}`,
+            session_id,
+            model: "scripted-mcp-agent-demo",
+            provider,
+            journal,
+            tool_definitions: registry.definitions(),
+        });
+        const outcome = await session.runWithTools(
+            "Use the remote echo tool",
+            (call, options) =>
+                registry.execute(call, {
+                    workspace_root: process.cwd(),
+                    signal: options.signal,
+                    emit: options.emit,
+                }),
+            { max_tool_rounds: 1 },
+        );
+        if (outcome.type !== "final") {
+            throw new Error(`MCP agent demo stopped with outcome: ${outcome.type}`);
+        }
+        const firstRequest = requests[0];
+        const secondRequest = requests[1];
+        const permissionEvents = journal.events.filter(
+            (event) =>
+                event.type === "permission.requested" || event.type === "permission.resolved",
+        );
+        if (
+            approval_count !== 1 ||
+            firstRequest?.tools?.some((tool) => tool.function?.name === tool_name) !== true ||
+            firstRequest.messages.some((message) => message.role === "tool") ||
+            secondRequest?.messages.some(
+                (message) =>
+                    message.role === "tool" &&
+                    message.content === "remote echo: hello through agent",
+            ) !== true ||
+            permissionEvents.length !== 2 ||
+            permissionEvents[0]?.type !== "permission.requested" ||
+            permissionEvents[1]?.type !== "permission.resolved" ||
+            permissionEvents[1].decision !== "allow"
+        ) {
+            throw new Error("MCP agent demo violated approval or continuation ordering");
+        }
+        transport.assertComplete();
+        await session.complete({ result: outcome.result.response.content });
+        return { content: outcome.result.response.content ?? "", session_id };
     } finally {
         await client.close();
     }
@@ -853,6 +1019,7 @@ export interface CliDependencies {
     runAgentDemo?: (prompt: string) => Promise<AgentDemoResult>;
     runAgentToolsDemo?: (path: string) => Promise<AgentDemoResult>;
     runAgentSkillDemo?: () => Promise<AgentDemoResult>;
+    runAgentMcpDemo?: () => Promise<AgentDemoResult>;
     runAgentCommandDemo?: (
         decision: CommandDemoDecision,
         program: string,
@@ -873,6 +1040,7 @@ const defaultDependencies: CliDependencies = {
     runAgentDemo: runOfflineAgentDemo,
     runAgentToolsDemo: runOfflineToolsDemo,
     runAgentSkillDemo: runOfflineSkillDemo,
+    runAgentMcpDemo: runOfflineAgentMcpDemo,
     runAgentCommandDemo: runOfflineCommandDemo,
     runAgentWriteDemo: runOfflineWriteDemo,
     runAgentPatchDemo: runOfflinePatchDemo,
@@ -1091,6 +1259,17 @@ export async function runCli(
         if (positionals[0] === "agent-skill-demo" && positionals.length === 1) {
             try {
                 const result = await (dependencies.runAgentSkillDemo ?? runOfflineSkillDemo)();
+                io.stdout(result.content);
+                io.stdout(`Session: ${result.session_id}`);
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
+        if (positionals[0] === "agent-mcp-demo" && positionals.length === 1) {
+            try {
+                const result = await (dependencies.runAgentMcpDemo ?? runOfflineAgentMcpDemo)();
                 io.stdout(result.content);
                 io.stdout(`Session: ${result.session_id}`);
                 return 0;
