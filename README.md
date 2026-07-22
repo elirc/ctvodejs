@@ -17,6 +17,7 @@ pnpm --filter ctvodejs start -- event-demo
 pnpm --filter ctvodejs start -- config-check ./vtcode.toml
 pnpm --filter ctvodejs start -- llm-demo
 pnpm --filter ctvodejs start -- mcp-demo
+pnpm --filter ctvodejs start -- mcp-stdio-demo
 pnpm --filter ctvodejs start -- provider-check openai
 pnpm --filter ctvodejs start -- provider-check anthropic
 pnpm --filter ctvodejs start -- exec-policy git status
@@ -44,7 +45,7 @@ VTCode's authoritative `ThreadEvent` contract.
 - `packages/exec-events` owns the shared runtime event contract.
 - `packages/config` owns layered configuration loading and runtime validation.
 - `packages/llm` owns provider-neutral requests, streams, responses, and errors.
-- `packages/mcp` owns the transport-neutral MCP lifecycle and remote tool protocol.
+- `packages/mcp` owns the MCP lifecycle, remote tool protocol, and policy-gated stdio transport.
 - `packages/skills` discovers, safely advertises, and explicitly activates local Agent Skills.
 - `packages/safety` owns policy decisions and canonical workspace containment.
 - `packages/exec` owns cancellable, policy-gated process execution.

@@ -17,6 +17,7 @@
         "typecheck": "tsc --project tsconfig.json"
     },
     "dependencies": {
-        "@ctvodejs/llm": "workspace:*"
+        "@ctvodejs/llm": "workspace:*",
+        "@ctvodejs/safety": "workspace:*"
     }
 }

@@ -1,10 +1,8 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-
-import { describe, expect, it, vi } from "vitest";
-
 import { canonicalMcpToolName } from "@ctvodejs/mcp";
+import { describe, expect, it, vi } from "vitest";
 
 import { runCli } from "./index.js";
 
@@ -105,6 +103,44 @@ describe("runCli", () => {
                 content: "hello from MCP",
                 server_name: "fixture",
                 tool_name: canonicalMcpToolName("fixture", "echo"),
+            },
+        ]);
+    });
+
+    it("runs the MCP stdio demo through an injected process boundary", async () => {
+        const capture = captureIo();
+        const runMcpStdioDemo = vi.fn().mockResolvedValue({
+            content: "stdio output",
+            server_name: "stdio-fixture",
+            tool_name: canonicalMcpToolName("stdio-fixture", "echo"),
+        });
+
+        expect(
+            await runCli(["mcp-stdio-demo"], capture.io, {
+                loadConfig: vi.fn(),
+                runMcpStdioDemo,
+            }),
+        ).toBe(0);
+        expect(runMcpStdioDemo).toHaveBeenCalledOnce();
+        expect(capture.stdout.map((line) => JSON.parse(line))).toEqual([
+            {
+                content: "stdio output",
+                server_name: "stdio-fixture",
+                tool_name: canonicalMcpToolName("stdio-fixture", "echo"),
+            },
+        ]);
+    });
+
+    it("runs the real MCP stdio subprocess fixture", async () => {
+        const capture = captureIo();
+
+        expect(await runCli(["mcp-stdio-demo"], capture.io, { loadConfig: vi.fn() })).toBe(0);
+        expect(capture.stderr).toEqual([]);
+        expect(capture.stdout.map((line) => JSON.parse(line))).toEqual([
+            {
+                content: "hello over stdio",
+                server_name: "stdio-fixture",
+                tool_name: canonicalMcpToolName("stdio-fixture", "echo"),
             },
         ]);
     });

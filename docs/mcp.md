@@ -1,12 +1,12 @@
 # Model Context Protocol client
 
-`@ctvodejs/mcp` owns the transport-neutral beginning of VTCode's MCP client.
-It targets the stable MCP `2025-11-25` lifecycle and tool contracts while
-keeping process and network authority outside this first slice.
+`@ctvodejs/mcp` owns VTCode's MCP client and its first production transport.
+It targets the stable MCP `2025-11-25` lifecycle, tools, and stdio contracts.
 
 The protocol references are the official
 [lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle),
 [tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools),
+[transports](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports),
 and [pagination](https://modelcontextprotocol.io/specification/2025-11-25/server/utilities/pagination)
 sections.
 
@@ -23,10 +23,57 @@ transport so callers cannot accidentally continue on a partially negotiated
 session. Requests have caller cancellation, a timeout, monotonically increasing
 IDs, and exact response-ID validation.
 
-`McpTransport` is injectable and has no production implementation yet. The
-included `TranscriptMcpTransport` verifies request order and returns complete
-JSON-RPC response envelopes entirely in memory. It cannot spawn a process, read
-credentials, or access the network.
+`McpTransport` remains injectable. `TranscriptMcpTransport` verifies request
+order entirely in memory, while `StdioMcpTransport` connects the same client to
+an allowlisted local subprocess.
+
+## Stdio authority and framing
+
+Creating the transport is an explicit async operation. Before spawning, it
+requires all of the following:
+
+- the exact `program` string appears in `allowed_programs`;
+- arguments are a structured array and the child always starts with
+  `shell: false`;
+- `cwd` resolves to a real directory inside the canonical workspace without a
+  symlink or junction in its path;
+- the child environment contains only literal `env` entries plus names listed
+  in `inherit_env`—the host environment is never copied wholesale.
+
+Environment values are not included in transport errors or diagnostics. An
+allowlist grants permission to start one executable; it does not make stdout,
+stderr, notifications, or tool results trusted.
+
+The wire format is UTF-8 JSON-RPC, one object per newline. Stdout is protocol
+only: blank lines, invalid UTF-8, malformed JSON, non-objects, unknown response
+IDs, and server-initiated requests fail the transport closed. Bytes are buffered
+until a complete line arrives, so arbitrary stream fragmentation is safe.
+Stderr is separate bounded diagnostic data and does not make a successful
+request fail.
+
+```ts
+const transport = await createStdioMcpTransport(
+    {
+        program: process.execPath,
+        args: ["./my-server.mjs"],
+        cwd: ".",
+        env: { SERVER_MODE: "local" },
+        inherit_env: ["PATH"],
+    },
+    {
+        workspace_root: process.cwd(),
+        allowed_programs: [process.execPath],
+    },
+);
+```
+
+The defaults are deliberately finite: 1 MiB per stdout line, 64 KiB captured
+stderr, 64 pending requests/notification handlers, a 1 second notification
+handler deadline, and a 1 second shutdown grace period. Configured values also
+have hard ceilings. Cancellation removes the pending request before sending a
+best-effort `notifications/cancelled`; late responses to retired IDs are
+ignored. Close rejects pending requests, closes stdin, waits for graceful exit,
+then terminates the process tree if necessary.
 
 ## Tool behavior
 
@@ -57,6 +104,7 @@ Approval is not cached. Advertising a remote tool never implies authorization.
 
 ```powershell
 pnpm --filter ctvodejs start -- mcp-demo
+pnpm --filter ctvodejs start -- mcp-stdio-demo
 pnpm --filter ctvodejs start -- agent-mcp-demo
 ```
 
@@ -68,7 +116,9 @@ The command verifies this transcript without external services:
 4. `tools/call`
 
 It prints the server name, canonical model-facing tool name, and fixture result
-as one JSON object. `agent-mcp-demo` extends that transcript through model tool
+as one JSON object. `mcp-stdio-demo` performs the same lifecycle against the
+checked-in Node fixture through a real child process. `agent-mcp-demo` extends
+the in-memory transcript through model tool
 selection, explicit approval, linked tool output, and a second model request.
 
 ## Junior SWE review exercise
@@ -81,8 +131,11 @@ transcript test. Ask these questions at each boundary:
 - Does failure mean the wire exchange failed, or the remote tool reported an
   execution error?
 - What resource bound stops a server or transport from hanging the host?
+- Why are process lifecycle state and pending request IDs two separate state
+  machines?
+- Which checks must finish before `spawn`, and why does their order matter?
 - Can any decision other than `allow` reach `client.callTool`?
 - Do permission events persist before remote authority is exercised?
 
-Stdio/HTTP transports, command allowlisting, OAuth, resources, prompts, client
-features, connection pooling, and cache invalidation remain later slices.
+HTTP transport, OAuth, resources, prompts, client features, connection pooling,
+and cache invalidation remain later slices.
