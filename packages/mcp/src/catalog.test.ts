@@ -16,6 +16,7 @@ const managers: McpConnectionManager[] = [];
 function provider(name: string, mode = "normal"): McpStdioProviderConfig {
     return {
         name,
+        transport: "stdio",
         command: process.execPath,
         args: [fixture_path, mode],
         env: {},

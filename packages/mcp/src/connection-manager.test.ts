@@ -3,11 +3,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { McpClientConfig, McpStdioProviderConfig } from "@ctvodejs/config";
+import type {
+    McpClientConfig,
+    McpHttpProviderConfig,
+    McpProviderConfig,
+    McpStdioProviderConfig,
+} from "@ctvodejs/config";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { McpConnectionManager } from "./connection-manager.js";
+import { MCP_PROTOCOL_VERSION } from "./protocol.js";
 import { createStdioMcpTransport } from "./stdio-transport.js";
+import { TranscriptMcpTransport } from "./transcript-transport.js";
 
 const fixture_path = fileURLToPath(new URL("../fixtures/stdio-server.mjs", import.meta.url));
 const managers: McpConnectionManager[] = [];
@@ -19,6 +26,7 @@ async function workspace(): Promise<string> {
 function provider(name: string, mode = "normal"): McpStdioProviderConfig {
     return {
         name,
+        transport: "stdio",
         command: process.execPath,
         args: [fixture_path, mode],
         env: {},
@@ -28,8 +36,24 @@ function provider(name: string, mode = "normal"): McpStdioProviderConfig {
     };
 }
 
+function httpProvider(overrides: Partial<McpHttpProviderConfig> = {}): McpHttpProviderConfig {
+    return {
+        name: "remote",
+        transport: "http",
+        endpoint: "https://mcp.example.test/rpc",
+        api_key_env: "MCP_TOKEN",
+        protocol_version: MCP_PROTOCOL_VERSION,
+        http_headers: { "X-Tenant": "engineering" },
+        env_http_headers: { "X-Trace": "MCP_TRACE" },
+        allow_loopback_http: false,
+        enabled: true,
+        max_concurrent_requests: 8,
+        ...overrides,
+    };
+}
+
 function config(
-    providers: McpStdioProviderConfig[],
+    providers: McpProviderConfig[],
     overrides: Partial<McpClientConfig> = {},
 ): McpClientConfig {
     return {
@@ -43,7 +67,7 @@ function config(
 }
 
 async function manager(
-    providers: McpStdioProviderConfig[],
+    providers: McpProviderConfig[],
     overrides: Partial<ConstructorParameters<typeof McpConnectionManager>[0]> = {},
 ): Promise<McpConnectionManager> {
     const created = new McpConnectionManager({
@@ -60,6 +84,56 @@ afterEach(async () => {
 });
 
 describe("McpConnectionManager", () => {
+    it("dispatches a configured HTTP provider with connection-time credentials", async () => {
+        const transcript = new TranscriptMcpTransport([
+            {
+                type: "request",
+                method: "initialize",
+                result: {
+                    protocolVersion: MCP_PROTOCOL_VERSION,
+                    capabilities: { tools: {} },
+                    serverInfo: { name: "remote", version: "1.0.0" },
+                },
+            },
+            { type: "notification", method: "notifications/initialized" },
+            { type: "request", method: "tools/list", result: { tools: [] } },
+        ]);
+        const create_http_transport = vi.fn(() => transcript);
+        const item = await manager([httpProvider()], {
+            environment: { MCP_TOKEN: "bearer-secret", MCP_TRACE: "trace-secret" },
+            create_http_transport,
+        });
+
+        await expect(item.connect("remote")).resolves.toMatchObject({ tools: [] });
+        expect(create_http_transport).toHaveBeenCalledWith(
+            "https://mcp.example.test/rpc",
+            expect.objectContaining({
+                allow_loopback_http: false,
+                bearer_token: "bearer-secret",
+                headers: { "X-Tenant": "engineering", "X-Trace": "trace-secret" },
+                max_concurrent_requests: 8,
+            }),
+        );
+        expect(item.statuses()).toEqual([
+            { enabled: true, name: "remote", state: "connected", transport: "http" },
+        ]);
+        expect(JSON.stringify(item.statuses())).not.toMatch(/secret|endpoint|session/iu);
+        transcript.assertComplete();
+    });
+
+    it("fails a missing HTTP credential before creating a transport and permits retry", async () => {
+        const create_http_transport = vi.fn();
+        const item = await manager([httpProvider()], {
+            environment: {},
+            create_http_transport,
+        });
+
+        await expect(item.connect("remote")).rejects.toMatchObject({ kind: "credential" });
+        await expect(item.connect("remote")).rejects.toMatchObject({ kind: "credential" });
+        expect(create_http_transport).not.toHaveBeenCalled();
+        expect(item.statuses()[0]?.state).toBe("disconnected");
+    });
+
     it("connects one configured provider, publishes tools, and reports safe status", async () => {
         const item = await manager([provider("fixture")], {
             environment: { CTVODE_SECRET: "never-report-this" },

@@ -1,12 +1,22 @@
-import type { McpClientConfig, McpStdioProviderConfig } from "@ctvodejs/config";
+import type {
+    McpClientConfig,
+    McpHttpProviderConfig,
+    McpProviderConfig,
+    McpStdioProviderConfig,
+} from "@ctvodejs/config";
 
 import { McpClient } from "./client.js";
+import { resolveMcpHttpConfiguration } from "./configured-http.js";
 import type { McpTool } from "./protocol.js";
 import {
     createStdioMcpTransport,
-    type StdioMcpTransport,
     type StdioMcpTransportFactoryOptions,
 } from "./stdio-transport.js";
+import {
+    createStreamableHttpMcpTransport,
+    type StreamableHttpMcpTransportFactoryOptions,
+} from "./streamable-http-transport.js";
+import type { McpTransport } from "./transport.js";
 
 export type McpConnectionManagerErrorKind = "capacity" | "disabled" | "not_found" | "state";
 
@@ -29,14 +39,22 @@ export interface McpProviderStatus {
     enabled: boolean;
     name: string;
     state: "connected" | "connecting" | "disconnected";
-    transport: "stdio";
+    transport: "http" | "stdio";
 }
+
+export type HttpMcpTransportFactory = (
+    endpoint: string,
+    options?: StreamableHttpMcpTransportFactoryOptions,
+) => McpTransport;
 
 export interface McpConnectionManagerOptions {
     config: McpClientConfig;
     workspace_root: string;
     environment?: NodeJS.ProcessEnv;
+    /** Backwards-compatible alias for create_stdio_transport. */
     create_transport?: typeof createStdioMcpTransport;
+    create_stdio_transport?: typeof createStdioMcpTransport;
+    create_http_transport?: HttpMcpTransportFactory;
 }
 
 export interface McpConnectOptions {
@@ -61,8 +79,9 @@ export class McpConnectionManager {
     readonly #config: McpClientConfig;
     readonly #workspace_root: string;
     readonly #environment: NodeJS.ProcessEnv;
-    readonly #create_transport: typeof createStdioMcpTransport;
-    readonly #providers = new Map<string, McpStdioProviderConfig>();
+    readonly #create_stdio_transport: typeof createStdioMcpTransport;
+    readonly #create_http_transport: HttpMcpTransportFactory;
+    readonly #providers = new Map<string, McpProviderConfig>();
     readonly #connections = new Map<string, ConnectionEntry>();
     readonly #disconnecting = new Set<string>();
     #state: ManagerState = "open";
@@ -72,7 +91,10 @@ export class McpConnectionManager {
         this.#config = structuredClone(options.config);
         this.#workspace_root = options.workspace_root;
         this.#environment = { ...(options.environment ?? process.env) };
-        this.#create_transport = options.create_transport ?? createStdioMcpTransport;
+        this.#create_stdio_transport =
+            options.create_stdio_transport ?? options.create_transport ?? createStdioMcpTransport;
+        this.#create_http_transport =
+            options.create_http_transport ?? createStreamableHttpMcpTransport;
         for (const provider of this.#config.providers) {
             if (this.#providers.has(provider.name)) {
                 throw new McpConnectionManagerError(
@@ -174,7 +196,7 @@ export class McpConnectionManager {
                             : entry.ready
                               ? "connected"
                               : "connecting",
-                    transport: "stdio" as const,
+                    transport: provider.transport,
                 };
             })
             .sort((left, right) => left.name.localeCompare(right.name));
@@ -186,30 +208,20 @@ export class McpConnectionManager {
     }
 
     async #start(
-        provider: McpStdioProviderConfig,
+        provider: McpProviderConfig,
         options: McpConnectOptions,
     ): Promise<ConfiguredMcpConnection> {
-        let transport: StdioMcpTransport | undefined;
+        let transport: McpTransport | undefined;
         try {
-            const transport_options: StdioMcpTransportFactoryOptions = {
-                workspace_root: this.#workspace_root,
-                allowed_programs: this.#config.requirements.allowed_stdio_commands,
-                environment: this.#environment,
-                max_pending_requests: provider.max_concurrent_requests,
-            };
-            transport = await this.#create_transport(
-                {
-                    program: provider.command,
-                    args: provider.args,
-                    cwd: provider.working_directory ?? ".",
-                    env: provider.env,
-                    inherit_env: provider.inherit_env,
-                },
-                transport_options,
-            );
+            transport =
+                provider.transport === "stdio"
+                    ? await this.#startStdioTransport(provider)
+                    : this.#startHttpTransport(provider);
             const client = new McpClient({
                 server_name: provider.name,
                 transport,
+                protocol_version:
+                    provider.transport === "http" ? provider.protocol_version : undefined,
                 request_timeout_ms: this.#config.request_timeout_seconds * 1_000,
             });
             await client.initialize({
@@ -226,6 +238,35 @@ export class McpConnectionManager {
             await transport?.close().catch(() => undefined);
             throw error;
         }
+    }
+
+    async #startStdioTransport(provider: McpStdioProviderConfig): Promise<McpTransport> {
+        const transport_options: StdioMcpTransportFactoryOptions = {
+            workspace_root: this.#workspace_root,
+            allowed_programs: this.#config.requirements.allowed_stdio_commands,
+            environment: this.#environment,
+            max_pending_requests: provider.max_concurrent_requests,
+        };
+        return await this.#create_stdio_transport(
+            {
+                program: provider.command,
+                args: provider.args,
+                cwd: provider.working_directory ?? ".",
+                env: provider.env,
+                inherit_env: provider.inherit_env,
+            },
+            transport_options,
+        );
+    }
+
+    #startHttpTransport(provider: McpHttpProviderConfig): McpTransport {
+        const resolved = resolveMcpHttpConfiguration(provider, this.#environment);
+        return this.#create_http_transport(provider.endpoint, {
+            allow_loopback_http: provider.allow_loopback_http,
+            bearer_token: resolved.bearer_token,
+            headers: resolved.headers,
+            max_concurrent_requests: provider.max_concurrent_requests,
+        });
     }
 
     async #closeInternal(): Promise<void> {
