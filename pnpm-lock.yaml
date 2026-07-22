@@ -26,6 +26,9 @@ importers:
       '@ctvodejs/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@ctvodejs/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@ctvodejs/exec-events':
         specifier: workspace:*
         version: link:../../packages/exec-events
@@ -47,6 +50,18 @@ importers:
       zod:
         specifier: ^4.0.0
         version: 4.4.3
+
+  packages/core:
+    dependencies:
+      '@ctvodejs/exec-events':
+        specifier: workspace:*
+        version: link:../exec-events
+      '@ctvodejs/llm':
+        specifier: workspace:*
+        version: link:../llm
+      '@ctvodejs/session-store':
+        specifier: workspace:*
+        version: link:../session-store
 
   packages/exec:
     dependencies:

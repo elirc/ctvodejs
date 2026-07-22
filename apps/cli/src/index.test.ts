@@ -134,4 +134,21 @@ describe("runCli", () => {
         expect(capture.stderr).toEqual([]);
         expect(capture.stdout).toHaveLength(2);
     });
+
+    it("runs the offline agent demo through an injected boundary", async () => {
+        const capture = captureIo();
+        const runAgentDemo = vi.fn().mockResolvedValue({
+            content: "Offline agent received: review this",
+            session_id: "demo-1",
+        });
+
+        expect(
+            await runCli(["agent-demo", "review", "this"], capture.io, {
+                loadConfig: vi.fn(),
+                runAgentDemo,
+            }),
+        ).toBe(0);
+        expect(runAgentDemo).toHaveBeenCalledWith("review this");
+        expect(capture.stdout).toEqual(["Offline agent received: review this", "Session: demo-1"]);
+    });
 });

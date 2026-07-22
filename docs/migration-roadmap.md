@@ -11,7 +11,7 @@ Each row should become one or more issues with a runnable vertical outcome.
 | 4 | `vtcode-safety` + bash runner | `@ctvodejs/safety`, `@ctvodejs/exec` | Policy-gated local execution; OS sandboxing remains planned | In progress |
 | 5 | `vtcode-memory` | `@ctvodejs/session-store` | Append-only events, turn replay, and bounded session retention | In progress |
 | 6 | `vtcode-mcp`, skills, indexer | matching packages | Tool and context ecosystem | Planned |
-| 7 | `vtcode-core` | `@ctvodejs/core` | Agent loop and orchestration | Planned |
+| 7 | `vtcode-core` | `@ctvodejs/core` | One persisted streaming turn; tool recursion and orchestration planned | In progress |
 | 8 | `vtcode-ui` + binary | `apps/cli` | Interactive terminal experience | Planned |
 | 9 | ACP, A2A, eval, extensions | matching packages/apps | Integration parity | Planned |
 
