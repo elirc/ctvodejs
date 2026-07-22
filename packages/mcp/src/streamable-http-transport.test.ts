@@ -257,6 +257,38 @@ describe("Streamable HTTP MCP failure boundaries", () => {
         await second.close();
     });
 
+    it("rejects malformed JSON in both supported response media types", async () => {
+        for (const content_type of ["application/json", "text/event-stream"]) {
+            const endpoint = await fixture(async (incoming, response) => {
+                await body(incoming);
+                response.writeHead(200, { "content-type": content_type });
+                response.end(
+                    content_type === "application/json" ? "not-json" : "data: not-json\n\n",
+                );
+            });
+            const transport = createStreamableHttpMcpTransport(endpoint, {
+                allow_loopback_http: true,
+            });
+            await expect(transport.request(request())).rejects.toMatchObject({ kind: "protocol" });
+            await transport.close();
+        }
+    });
+
+    it("requires notification HTTP 202 responses to have an empty body", async () => {
+        const endpoint = await fixture(async (incoming, response) => {
+            await body(incoming);
+            response.writeHead(202);
+            response.end("unexpected body");
+        });
+        const transport = createStreamableHttpMcpTransport(endpoint, {
+            allow_loopback_http: true,
+        });
+        await expect(
+            transport.notify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+        ).rejects.toMatchObject({ kind: "protocol" });
+        await transport.close();
+    });
+
     it("enforces declared and streamed response byte bounds", async () => {
         const declared = await fixture((_incoming, response) => {
             response.writeHead(200, {
