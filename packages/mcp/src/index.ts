@@ -2,6 +2,7 @@ export * from "./catalog.js";
 export * from "./client.js";
 export * from "./connection-manager.js";
 export * from "./conversion.js";
+export * from "./configured-http.js";
 export * from "./errors.js";
 export * from "./http-policy.js";
 export * from "./http-sse.js";
