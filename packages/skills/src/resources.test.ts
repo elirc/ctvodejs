@@ -101,11 +101,9 @@ describe("skill resources", () => {
         );
 
         await rm(skillPath, { recursive: true });
-        const replacement = path.join(root, "replacement");
-        await mkdir(replacement);
-        await writeFile(path.join(replacement, "SKILL.md"), "replacement");
-        await symlink(replacement, skillPath, process.platform === "win32" ? "junction" : "dir");
-        await expect(listSkillResources(skill)).rejects.toThrow("regular directory");
+        await mkdir(skillPath);
+        await writeFile(path.join(skillPath, "SKILL.md"), "replacement");
+        await expect(listSkillResources(skill)).rejects.toThrow("replaced after discovery");
     });
 
     it("honors cancellation before inventory or reads", async () => {

@@ -96,6 +96,13 @@ export async function discoverSkills(roots: readonly SkillRoot[]): Promise<Skill
             }
             if (!entry.isDirectory()) continue;
             try {
+                const skillStat = await lstat(skillPath);
+                if (!skillStat.isDirectory() || skillStat.isSymbolicLink()) {
+                    diagnostics.push(
+                        diagnostic("unsafe_path", skillPath, "skill must be a regular directory"),
+                    );
+                    continue;
+                }
                 const manifestStat = await lstat(manifestPath);
                 if (!manifestStat.isFile() || manifestStat.isSymbolicLink()) {
                     diagnostics.push(
@@ -121,6 +128,11 @@ export async function discoverSkills(roots: readonly SkillRoot[]): Promise<Skill
                     root_path: resolvedRoot,
                     skill_path: skillPath,
                     manifest_path: resolvedManifest,
+                    directory_identity: {
+                        device: skillStat.dev,
+                        inode: skillStat.ino,
+                        birthtime_ms: skillStat.birthtimeMs,
+                    },
                     scope: root.scope,
                     precedence: root.precedence,
                 };
@@ -188,6 +200,13 @@ export async function loadSkill(
     throwIfCancelled(options.signal);
     if (!skillStat.isDirectory() || skillStat.isSymbolicLink()) {
         throw new SkillValidationError("skill directory must remain a regular directory");
+    }
+    if (
+        skillStat.dev !== skill.directory_identity.device ||
+        skillStat.ino !== skill.directory_identity.inode ||
+        skillStat.birthtimeMs !== skill.directory_identity.birthtime_ms
+    ) {
+        throw new SkillValidationError("skill directory was replaced after discovery");
     }
     const skillRoot = await realpath(skill.skill_path);
     throwIfCancelled(options.signal);

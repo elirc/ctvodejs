@@ -53,6 +53,13 @@ async function validatedSkillRoot(skill: DiscoveredSkill, signal?: AbortSignal):
     if (!skillStat.isDirectory() || skillStat.isSymbolicLink()) {
         throw new SkillValidationError("skill directory must remain a regular directory");
     }
+    if (
+        skillStat.dev !== skill.directory_identity.device ||
+        skillStat.ino !== skill.directory_identity.inode ||
+        skillStat.birthtimeMs !== skill.directory_identity.birthtime_ms
+    ) {
+        throw new SkillValidationError("skill directory was replaced after discovery");
+    }
     const resolvedRoot = await realpath(skill.root_path);
     const resolvedSkill = await realpath(skill.skill_path);
     throwIfCancelled(signal);

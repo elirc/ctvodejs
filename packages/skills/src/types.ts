@@ -16,11 +16,18 @@ export interface SkillRoot {
     precedence: number;
 }
 
+export interface FileIdentity {
+    device: number;
+    inode: number;
+    birthtime_ms: number;
+}
+
 export interface DiscoveredSkill {
     manifest: SkillManifest;
     root_path: string;
     skill_path: string;
     manifest_path: string;
+    directory_identity: FileIdentity;
     scope: SkillScope;
     precedence: number;
 }

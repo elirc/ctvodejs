@@ -9,6 +9,7 @@ function skill(name: string, description: string, skillPath = `/skills/${name}`)
         root_path: "/skills",
         skill_path: skillPath,
         manifest_path: `${skillPath}/SKILL.md`,
+        directory_identity: { device: 1, inode: 2, birthtime_ms: 3 },
         scope: "repo",
         precedence: 30,
     };

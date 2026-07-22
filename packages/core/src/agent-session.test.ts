@@ -113,6 +113,7 @@ describe("AgentSession", () => {
                     root_path: "/skills",
                     skill_path: "/skills/review-code",
                     manifest_path: "/skills/review-code/SKILL.md",
+                    directory_identity: { device: 1, inode: 2, birthtime_ms: 3 },
                     scope: "repo",
                     precedence: 30,
                 },
