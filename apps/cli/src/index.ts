@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 
+import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
 import { loadConfig } from "@ctvodejs/config";
+import { AgentSession } from "@ctvodejs/core";
 import { serializeThreadEvent, type ThreadEvent } from "@ctvodejs/exec-events";
 import {
     createOpenAIProvider,
@@ -13,7 +15,12 @@ import {
     textMessage,
 } from "@ctvodejs/llm";
 import { DefaultCommandPolicy, type CommandPolicy } from "@ctvodejs/safety";
-import { listSessions, readSessionManifest, type SessionManifest } from "@ctvodejs/session-store";
+import {
+    listSessions,
+    readSessionManifest,
+    SessionEventStore,
+    type SessionManifest,
+} from "@ctvodejs/session-store";
 
 const version = "0.1.0";
 const helpText = `ctvodejs ${version}
@@ -28,6 +35,7 @@ Usage:
   ctvodejs exec-policy <program> [args...]
   ctvodejs session-list [workspace]
   ctvodejs session-inspect <session-id> [workspace]
+  ctvodejs agent-demo [prompt...]
 
 Commands:
   event-demo  Emit a minimal thread lifecycle as newline-delimited JSON.
@@ -37,7 +45,45 @@ Commands:
   exec-policy  Inspect a command policy decision without executing the command.
   session-list  List persisted sessions without modifying them.
   session-inspect  Print one persisted session manifest without modifying it.
+  agent-demo  Run one offline scripted agent turn and persist its lifecycle.
 `;
+
+export interface AgentDemoResult {
+    content: string;
+    session_id: string;
+}
+
+async function runOfflineAgentDemo(prompt: string): Promise<AgentDemoResult> {
+    const session_id = `demo-${randomUUID()}`;
+    const journal = await SessionEventStore.open({
+        workspace_root: process.cwd(),
+        session_id,
+    });
+    const provider = new ScriptedProvider([
+        { event: { type: "reasoning.delta", delta: "Using the offline scripted provider." } },
+        { event: { type: "text.delta", delta: `Offline agent received: ${prompt}` } },
+        {
+            event: {
+                type: "done",
+                response: {
+                    model: "scripted-agent-demo",
+                    finish_reason: "stop",
+                    tool_references: [],
+                },
+            },
+        },
+    ]);
+    const session = await AgentSession.create({
+        thread_id: `thread-${randomUUID()}`,
+        session_id,
+        model: "scripted-agent-demo",
+        provider,
+        journal,
+    });
+    const turn = await session.runTurn(prompt);
+    await session.complete({ result: turn.response.content, durable: true });
+    return { content: turn.response.content ?? "", session_id };
+}
 
 export interface CliIo {
     stdout: (line: string) => void;
@@ -55,6 +101,7 @@ export interface CliDependencies {
     commandPolicy?: CommandPolicy;
     listSessions?: (workspace_root: string) => Promise<SessionManifest[]>;
     readSessionManifest?: (workspace_root: string, session_id: string) => Promise<SessionManifest>;
+    runAgentDemo?: (prompt: string) => Promise<AgentDemoResult>;
 }
 
 const defaultDependencies: CliDependencies = {
@@ -63,6 +110,7 @@ const defaultDependencies: CliDependencies = {
     commandPolicy: new DefaultCommandPolicy(),
     listSessions,
     readSessionManifest,
+    runAgentDemo: runOfflineAgentDemo,
 };
 
 export async function runCli(
@@ -200,6 +248,18 @@ export async function runCli(
                     session_id,
                 );
                 io.stdout(JSON.stringify(manifest, null, 2));
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
+        if (positionals[0] === "agent-demo") {
+            const prompt = positionals.slice(1).join(" ").trim() || "Hello from ctvodejs";
+            try {
+                const result = await (dependencies.runAgentDemo ?? runOfflineAgentDemo)(prompt);
+                io.stdout(result.content);
+                io.stdout(`Session: ${result.session_id}`);
                 return 0;
             } catch (error) {
                 io.stderr(error instanceof Error ? error.message : String(error));
