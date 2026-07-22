@@ -6,9 +6,9 @@ import { parse as parseToml } from "smol-toml";
 
 import { configFromEnvironment } from "./environment.js";
 import {
-    ConfigLayerStack,
     type ConfigLayer,
     type ConfigLayerSource,
+    ConfigLayerStack,
     type ConfigObject,
 } from "./layers.js";
 import { DEFAULT_CONFIG, type VTCodeConfig, vtcodeConfigSchema } from "./schema.js";
@@ -91,6 +91,17 @@ function issuePath(path: PropertyKey[]): string {
     return path.map(String).join(".");
 }
 
+function issueSource(
+    path: PropertyKey[],
+    origins: ReadonlyMap<string, ConfigLayerSource>,
+): ConfigLayerSource | undefined {
+    for (let length = path.length; length > 0; length -= 1) {
+        const source = origins.get(issuePath(path.slice(0, length)));
+        if (source !== undefined) return source;
+    }
+    return undefined;
+}
+
 export async function loadConfig(options: LoadConfigOptions = {}): Promise<LoadedConfig> {
     const cwd = resolve(options.cwd ?? process.cwd());
     const userConfigPath =
@@ -144,7 +155,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Loade
         const issues: ConfigValidationIssue[] = result.error.issues.map((issue) => ({
             path: issue.path,
             message: issue.message,
-            source: effective.origins.get(issuePath(issue.path)),
+            source: issueSource(issue.path, effective.origins),
         }));
         throw new ConfigValidationError(issues);
     }

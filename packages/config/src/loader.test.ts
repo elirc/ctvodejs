@@ -31,6 +31,12 @@ describe("loadConfig", () => {
         expect(loaded.config.agent.harness.max_tool_wall_clock_secs).toBe(600);
         expect(loaded.config.automation.full_auto.enabled).toBe(false);
         expect(loaded.config.context.dynamic.tool_output_threshold).toBe(8_192);
+        expect(loaded.config.mcp).toMatchObject({
+            enabled: false,
+            providers: [],
+            max_concurrent_connections: 4,
+            request_timeout_seconds: 30,
+        });
     });
 
     it("applies defaults, user, workspace, environment, then CLI", async () => {
@@ -86,5 +92,79 @@ describe("loadConfig", () => {
             expect((error as Error).message).toContain("automation.full_auto.max_turns");
             expect((error as Error).message).toContain(`workspace:${workspaceFile}`);
         }
+    });
+
+    it("loads bounded stdio provider settings without granting execution", async () => {
+        const cwd = await temporaryDirectory();
+        const workspaceFile = join(cwd, "vtcode.toml");
+        await writeFile(
+            workspaceFile,
+            `[mcp]\n` +
+                `enabled = true\n` +
+                `max_concurrent_connections = 2\n` +
+                `request_timeout_seconds = 15\n` +
+                `[mcp.requirements]\n` +
+                `allowed_stdio_commands = ["node"]\n` +
+                `[[mcp.providers]]\n` +
+                `name = "fixture"\n` +
+                `command = "node"\n` +
+                `args = ["server.mjs"]\n` +
+                `working_directory = "."\n` +
+                `inherit_env = ["PATH"]\n` +
+                `[mcp.providers.env]\n` +
+                `SERVER_MODE = "test"\n`,
+            "utf8",
+        );
+
+        const loaded = await loadConfig({ cwd, userConfigPath: false, environment: {} });
+
+        expect(loaded.config.mcp.providers).toEqual([
+            {
+                name: "fixture",
+                command: "node",
+                args: ["server.mjs"],
+                working_directory: ".",
+                env: { SERVER_MODE: "test" },
+                inherit_env: ["PATH"],
+                enabled: true,
+                max_concurrent_requests: 64,
+            },
+        ]);
+        expect(loaded.config.mcp.requirements.allowed_stdio_commands).toEqual(["node"]);
+    });
+
+    it("rejects duplicate provider names with the responsible source", async () => {
+        const cwd = await temporaryDirectory();
+        const workspaceFile = join(cwd, "vtcode.toml");
+        await writeFile(
+            workspaceFile,
+            `[mcp]\n` +
+                `enabled = true\n` +
+                `[[mcp.providers]]\nname = "same"\ncommand = "node"\n` +
+                `[[mcp.providers]]\nname = "same"\ncommand = "node"\n`,
+            "utf8",
+        );
+
+        await expect(loadConfig({ cwd, userConfigPath: false, environment: {} })).rejects.toThrow(
+            `mcp.providers.1.name: duplicate MCP provider name: same (from workspace:${workspaceFile})`,
+        );
+    });
+
+    it("rejects unsafe known MCP fields", async () => {
+        const cwd = await temporaryDirectory();
+        await expect(
+            loadConfig({
+                cwd,
+                userConfigPath: false,
+                workspaceConfigPath: false,
+                environment: {},
+                cliOverrides: {
+                    mcp: {
+                        enabled: true,
+                        max_concurrent_connections: 0,
+                    },
+                },
+            }),
+        ).rejects.toBeInstanceOf(ConfigValidationError);
     });
 });
