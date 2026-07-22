@@ -24,6 +24,7 @@ function mcpConfig(mode = "normal"): McpClientConfig {
         providers: [
             {
                 name: "fixture",
+                transport: "stdio",
                 command: process.execPath,
                 args: [fixture_path, mode],
                 env: {},

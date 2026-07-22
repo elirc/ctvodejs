@@ -611,6 +611,7 @@ async function runConfiguredAgentMcpDemo(): Promise<AgentDemoResult> {
             providers: [
                 {
                     name: "fixture",
+                    transport: "stdio",
                     command: process.execPath,
                     args: [fixture_path, "normal"],
                 },
