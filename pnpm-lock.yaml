@@ -38,6 +38,9 @@ importers:
       '@ctvodejs/llm':
         specifier: workspace:*
         version: link:../../packages/llm
+      '@ctvodejs/mcp':
+        specifier: workspace:*
+        version: link:../../packages/mcp
       '@ctvodejs/safety':
         specifier: workspace:*
         version: link:../../packages/safety
@@ -91,6 +94,12 @@ importers:
         version: 4.4.3
 
   packages/llm: {}
+
+  packages/mcp:
+    dependencies:
+      '@ctvodejs/llm':
+        specifier: workspace:*
+        version: link:../llm
 
   packages/safety: {}
 

@@ -18,6 +18,7 @@
         "@ctvodejs/exec": "workspace:*",
         "@ctvodejs/exec-events": "workspace:*",
         "@ctvodejs/llm": "workspace:*",
+        "@ctvodejs/mcp": "workspace:*",
         "@ctvodejs/safety": "workspace:*",
         "@ctvodejs/session-store": "workspace:*",
         "@ctvodejs/skills": "workspace:*",
