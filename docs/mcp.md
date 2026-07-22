@@ -114,17 +114,25 @@ const transport = createStreamableHttpMcpTransport("https://tools.example.com/mc
 });
 ```
 
-This slice intentionally does not yet accept HTTP providers through TOML. That
-manager/config integration is a separate authority change and should reuse this
-transport rather than duplicating its policy or parser.
+Validated `transport = "http"` providers reuse this boundary through
+`McpConnectionManager`; configuration does not duplicate its policy or parser.
+API keys and env-backed headers remain variable names during config loading and
+resolve only when an explicit connect begins.
 
 ## Configured provider lifecycle
 
-`McpConnectionManager` turns validated `[mcp]` configuration into lazy,
-named connections. Concurrent calls for the same provider share one startup;
+`McpConnectionManager` turns validated `[mcp]` configuration into lazy, named
+stdio or HTTP connections. Concurrent calls for the same provider share one startup;
 different providers consume the global connection limit. A connection enters
 the shared map before startup only as an internal promise and becomes
 observable as ready after initialize and tool discovery both succeed.
+
+Provider configuration is a discriminated union. Missing `transport` preserves
+legacy stdio TOML and normalizes to `stdio`; HTTP requires an explicit tag and
+cannot contain process-only fields in its typed shape. HTTP credentials resolve
+at connect time. `max_concurrent_requests` bounds stdio pending requests and
+HTTP in-flight operations with the same validated limit. Closing the manager
+aborts providers still initializing before awaiting their idempotent cleanup.
 
 Failed startup is removed from the map so a later call can retry. Disconnect
 removes admission first and then closes the client. Manager close changes the
@@ -194,8 +202,10 @@ the in-memory transcript through model tool
 selection, explicit approval, linked tool output, and a second model request.
 `agent-mcp-config-demo` proves that same continuation through validated config,
 a real stdio child process, and automatic session-scoped teardown.
-`mcp-http-demo` starts a loopback-only HTTP fixture, exercises JSON and SSE
-responses, propagates the negotiated session, and verifies DELETE cleanup.
+`mcp-http-demo` validates an HTTP provider config, resolves its demo credentials
+through an injected environment, starts a loopback-only fixture, exercises JSON
+and SSE responses, propagates the negotiated session, and verifies manager-owned
+DELETE cleanup.
 
 ## Junior SWE review exercise
 
@@ -221,5 +231,5 @@ transcript test. Ask these questions at each boundary:
 - Why must a redirect target pass a new authority check instead of inheriting
   trust from the original endpoint?
 
-HTTP config/manager integration, OAuth, resources, prompts, client features,
-connection pooling, and cache invalidation remain later slices.
+OAuth, resources, prompts, client features, connection pooling, and cache
+invalidation remain later slices.

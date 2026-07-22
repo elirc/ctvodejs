@@ -83,7 +83,7 @@ Commands:
   llm-demo  Exercise provider-neutral streaming without external credentials.
   mcp-demo  Exercise MCP initialization, tool discovery, and a tool call offline.
   mcp-stdio-demo  Run the same MCP lifecycle across a policy-gated child process.
-  mcp-http-demo  Run the MCP lifecycle across a local Streamable HTTP fixture.
+  mcp-http-demo  Run configured MCP lifecycle across a local Streamable HTTP fixture.
   mcp-server-check  Explicitly connect, inspect, and close one configured MCP provider.
   provider-check  Validate provider credentials locally without making a request.
   skills-list  Discover and validate skill metadata without loading instructions.

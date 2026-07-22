@@ -37,7 +37,7 @@ request.
 session:
 
 ```text
-agent session -> connection manager -> MCP clients -> stdio transports -> child processes
+agent session -> connection manager -> MCP clients -> stdio child processes or HTTP sessions
 ```
 
 It selects provider names explicitly, starts a catalog with bounded parallelism
@@ -47,13 +47,18 @@ denial, cancellation, malformed results, startup failure, and model failure all
 reach cleanup. It reuses `ThreadEvent` permission, tool-output, turn, and thread
 events rather than defining MCP-specific runtime events.
 
+The provider catalog can mix stdio and Streamable HTTP entries without changing
+the agent/tool contract. HTTP credentials resolve only during manager startup;
+session IDs remain inside the transport; and status/events project neither.
+
 Configured sessions append `CONFIGURED_MCP_TOOL_GUIDANCE` to the system prompt:
 descriptions and results are untrusted data, calls are proposals until approved,
 and remote errors must not be presented as success.
 
 The offline `agent-demo` uses a scripted provider. `agent-mcp-config-demo` adds a
 real checked-in MCP subprocess while keeping the model itself scripted and
-offline.
+offline. `mcp-http-demo` proves the same manager boundary with validated HTTP
+config and a loopback fixture.
 
 ## Review exercise
 
