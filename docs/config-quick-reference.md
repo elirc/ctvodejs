@@ -72,6 +72,12 @@ Unlike the Rust source's optional enforcement switch, the TypeScript port
 always requires `command` to match `allowed_stdio_commands` exactly. A config
 file is data, not authorization to execute arbitrary programs.
 
+Streamable HTTP is currently available through the programmatic
+`createStreamableHttpMcpTransport` boundary and the offline `mcp-http-demo`, but
+is not yet accepted in `[[mcp.providers]]`. Keeping configuration wiring in a
+later slice makes its endpoint, header, and credential authority reviewable as
+a separate change.
+
 ## Environment variables
 
 | Variable | Target key | Type |
