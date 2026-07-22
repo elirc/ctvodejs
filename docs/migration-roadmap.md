@@ -10,7 +10,7 @@ Each row should become one or more issues with a runnable vertical outcome.
 | 3 | `vtcode-llm` | `@ctvodejs/llm` | Neutral contract plus OpenAI/OpenRouter; more adapters planned | In progress |
 | 4 | `vtcode-safety` + bash runner | `@ctvodejs/safety`, `@ctvodejs/exec` | Command and file-write policy gates started; OS sandboxing remains planned | In progress |
 | 5 | `vtcode-memory` | `@ctvodejs/session-store` | Append-only events, turn replay, and bounded session retention | In progress |
-| 6 | `vtcode-mcp`, tools, skills, indexer | matching packages | Read, command, previewed write, and transactional patch built-ins started; MCP, skills, and indexing planned | In progress |
+| 6 | `vtcode-mcp`, tools, skills, indexer | matching packages | Read, bounded literal search, command, previewed write, and transactional patch built-ins started; MCP, skills, indexing, and advanced search planned | In progress |
 | 7 | `vtcode-core` | `@ctvodejs/core` | Persisted streaming turns and bounded tool continuation; broader orchestration planned | In progress |
 | 8 | `vtcode-ui` + binary | `apps/cli` | Interactive terminal experience | Planned |
 | 9 | ACP, A2A, eval, extensions | matching packages/apps | Integration parity | Planned |

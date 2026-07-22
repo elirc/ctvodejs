@@ -279,4 +279,30 @@ describe("runCli", () => {
         expect(capture.stdout[0]).toContain("Transactional patch completed");
         expect(capture.stdout[1]).toMatch(/^Session: patch-demo-/);
     });
+
+    it("runs bounded search through an injected boundary", async () => {
+        const capture = captureIo();
+        const runAgentSearchDemo = vi.fn().mockResolvedValue({
+            content: "search complete",
+            session_id: "search-demo-1",
+        });
+
+        expect(
+            await runCli(["agent-search-demo", "symbol"], capture.io, {
+                loadConfig: vi.fn(),
+                runAgentSearchDemo,
+            }),
+        ).toBe(0);
+        expect(runAgentSearchDemo).toHaveBeenCalledWith("symbol");
+        expect(capture.stdout).toEqual(["search complete", "Session: search-demo-1"]);
+    });
+
+    it("runs and verifies the real disposable bounded search workflow", async () => {
+        const capture = captureIo();
+
+        expect(await runCli(["agent-search-demo"], capture.io, { loadConfig: vi.fn() })).toBe(0);
+        expect(capture.stderr).toEqual([]);
+        expect(capture.stdout[0]).toContain("Bounded search completed for needle");
+        expect(capture.stdout[1]).toMatch(/^Session: search-demo-/);
+    });
 });

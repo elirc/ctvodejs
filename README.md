@@ -28,6 +28,7 @@ pnpm --filter ctvodejs start -- agent-write-demo create
 pnpm --filter ctvodejs start -- agent-write-demo replace
 pnpm --filter ctvodejs start -- agent-write-demo deny
 pnpm --filter ctvodejs start -- agent-patch-demo
+pnpm --filter ctvodejs start -- agent-search-demo needle
 ```
 
 The demo command emits JSON lifecycle events using the same wire names as
