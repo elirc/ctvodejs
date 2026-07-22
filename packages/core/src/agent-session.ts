@@ -332,6 +332,9 @@ export class AgentSession {
                 role: "assistant",
                 content: response.content ?? "",
                 ...(response.reasoning === undefined ? {} : { reasoning: response.reasoning }),
+                ...(response.reasoning_details === undefined
+                    ? {}
+                    : { reasoning_details: response.reasoning_details }),
                 ...(response.tool_calls === undefined ? {} : { tool_calls: response.tool_calls }),
                 phase: response.tool_calls === undefined ? "final_answer" : "commentary",
             });

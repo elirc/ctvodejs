@@ -61,15 +61,22 @@ function applyLine(pending: PendingEvent, rawLine: string): void {
 /** Decode an SSE byte stream across arbitrary network chunk boundaries. */
 export async function* decodeServerSentEvents(
     stream: ReadableStream<Uint8Array>,
+    signal?: AbortSignal,
 ): AsyncIterable<ServerSentEvent> {
     const reader = stream.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
     let pending = emptyEvent();
+    const abortError = () => new DOMException("The operation was aborted", "AbortError");
+    const abort = () => void reader.cancel(abortError());
+    const isAborted = () => signal?.aborted === true;
 
     try {
+        if (isAborted()) throw abortError();
+        signal?.addEventListener("abort", abort, { once: true });
         while (true) {
             const { done, value } = await reader.read();
+            if (isAborted()) throw abortError();
             if (done) break;
             buffer += decoder.decode(value, { stream: true });
 
@@ -95,6 +102,7 @@ export async function* decodeServerSentEvents(
         const event = dispatch(pending);
         if (event !== undefined) yield event;
     } finally {
+        signal?.removeEventListener("abort", abort);
         reader.releaseLock();
     }
 }
