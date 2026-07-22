@@ -7,5 +7,6 @@ export * from "./http-policy.js";
 export * from "./http-sse.js";
 export * from "./protocol.js";
 export * from "./stdio-transport.js";
+export * from "./streamable-http-transport.js";
 export * from "./transcript-transport.js";
 export * from "./transport.js";

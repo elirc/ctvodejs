@@ -151,7 +151,7 @@ export async function* decodeBoundedMcpSse(
     let stream_bytes = 0;
     let event_count = 0;
     const abortError = () => new DOMException("MCP SSE decoding was cancelled", "AbortError");
-    const abort = () => void reader.cancel(abortError());
+    const abort = () => void reader.cancel(abortError()).catch(() => undefined);
     const isAborted = () => resolved.signal?.aborted === true;
 
     const consume = function* (final: boolean): Generator<McpSseEvent> {
