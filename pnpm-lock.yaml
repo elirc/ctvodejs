@@ -97,6 +97,9 @@ importers:
 
   packages/mcp:
     dependencies:
+      '@ctvodejs/config':
+        specifier: workspace:*
+        version: link:../config
       '@ctvodejs/llm':
         specifier: workspace:*
         version: link:../llm
