@@ -215,6 +215,31 @@ describe("Streamable HTTP MCP lifecycle", () => {
 });
 
 describe("Streamable HTTP MCP failure boundaries", () => {
+    it("bounds concurrent requests before dispatch", async () => {
+        let release_first: ((response: Response) => void) | undefined;
+        let calls = 0;
+        const transport = createStreamableHttpMcpTransport("https://mcp.example.test/rpc", {
+            max_concurrent_requests: 1,
+            fetch_implementation: async () => {
+                calls += 1;
+                return await new Promise<Response>((resolve) => {
+                    release_first = resolve;
+                });
+            },
+        });
+        const first = transport.request(request(1));
+        await Promise.resolve();
+        await expect(transport.request(request(2))).rejects.toMatchObject({ kind: "limit" });
+        expect(calls).toBe(1);
+        release_first?.(
+            new Response(JSON.stringify(result(1, { tools: [] })), {
+                headers: { "content-type": "application/json" },
+            }),
+        );
+        await expect(first).resolves.toEqual(result(1, { tools: [] }));
+        await transport.close();
+    });
+
     it("rejects redirects without contacting the target", async () => {
         let target_requests = 0;
         const target = await fixture((_incoming, response) => {

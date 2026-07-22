@@ -10,11 +10,13 @@ import type { McpTransport, McpTransportOptions } from "./transport.js";
 
 const default_max_json_response_bytes = 8 * 1024 * 1024;
 const default_max_sse_reconnects = 4;
+const default_max_concurrent_requests = 64;
 const default_notification_timeout_ms = 1_000;
 const default_close_timeout_ms = 1_000;
 
 const hard_max_json_response_bytes = 64 * 1024 * 1024;
 const hard_max_sse_reconnects = 32;
+const hard_max_concurrent_requests = 1_024;
 const hard_max_timeout_ms = 30_000;
 const max_session_id_bytes = 4 * 1024;
 
@@ -47,6 +49,7 @@ export interface StreamableHttpMcpTransportFactoryOptions
     bearer_token?: string;
     max_json_response_bytes?: number;
     max_sse_reconnects?: number;
+    max_concurrent_requests?: number;
     notification_timeout_ms?: number;
     close_timeout_ms?: number;
     on_notification?: McpServerNotificationHandler;
@@ -57,6 +60,7 @@ interface ResolvedTransportOptions {
     base_headers: Headers;
     max_json_response_bytes: number;
     max_sse_reconnects: number;
+    max_concurrent_requests: number;
     notification_timeout_ms: number;
     close_timeout_ms: number;
     on_notification?: McpServerNotificationHandler;
@@ -85,6 +89,11 @@ function resolvedOptions(
             "max_sse_reconnects",
             options.max_sse_reconnects ?? default_max_sse_reconnects,
             hard_max_sse_reconnects,
+        ),
+        max_concurrent_requests: validateBound(
+            "max_concurrent_requests",
+            options.max_concurrent_requests ?? default_max_concurrent_requests,
+            hard_max_concurrent_requests,
         ),
         notification_timeout_ms: validateBound(
             "notification_timeout_ms",
@@ -240,6 +249,7 @@ export class StreamableHttpMcpTransport implements McpTransport {
     #state: "closed" | "closing" | "running" = "running";
     #session_id?: string;
     #protocol_version?: string;
+    #active_operations = 0;
 
     constructor(endpoint: string, options: StreamableHttpMcpTransportFactoryOptions = {}) {
         this.#endpoint = resolveMcpHttpEndpoint(endpoint, options);
@@ -249,6 +259,7 @@ export class StreamableHttpMcpTransport implements McpTransport {
     async request(message: JsonRpcRequest, options: McpTransportOptions = {}): Promise<unknown> {
         this.#requireRunning();
         const signal = this.#signal(options.signal);
+        this.#acquireOperation();
         try {
             const response = await this.#send("POST", {
                 body: JSON.stringify(message),
@@ -260,12 +271,15 @@ export class StreamableHttpMcpTransport implements McpTransport {
             return result;
         } catch (error) {
             throw this.#normalizeError(error, signal);
+        } finally {
+            this.#active_operations -= 1;
         }
     }
 
     async notify(message: JsonRpcNotification, options: McpTransportOptions = {}): Promise<void> {
         this.#requireRunning();
         const signal = this.#signal(options.signal);
+        this.#acquireOperation();
         try {
             const response = await this.#send("POST", {
                 body: JSON.stringify(message),
@@ -287,6 +301,8 @@ export class StreamableHttpMcpTransport implements McpTransport {
             }
         } catch (error) {
             throw this.#normalizeError(error, signal);
+        } finally {
+            this.#active_operations -= 1;
         }
     }
 
@@ -321,6 +337,16 @@ export class StreamableHttpMcpTransport implements McpTransport {
                 `MCP HTTP transport is ${this.#state}`,
             );
         }
+    }
+
+    #acquireOperation(): void {
+        if (this.#active_operations >= this.#options.max_concurrent_requests) {
+            throw new StreamableHttpMcpTransportError(
+                "limit",
+                `MCP HTTP concurrent requests exceed ${this.#options.max_concurrent_requests}`,
+            );
+        }
+        this.#active_operations += 1;
     }
 
     #signal(signal?: AbortSignal): AbortSignal {
