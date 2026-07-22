@@ -65,18 +65,27 @@ importers:
 
   packages/core:
     dependencies:
+      '@ctvodejs/config':
+        specifier: workspace:*
+        version: link:../config
       '@ctvodejs/exec-events':
         specifier: workspace:*
         version: link:../exec-events
       '@ctvodejs/llm':
         specifier: workspace:*
         version: link:../llm
+      '@ctvodejs/mcp':
+        specifier: workspace:*
+        version: link:../mcp
       '@ctvodejs/session-store':
         specifier: workspace:*
         version: link:../session-store
       '@ctvodejs/skills':
         specifier: workspace:*
         version: link:../skills
+      '@ctvodejs/tools':
+        specifier: workspace:*
+        version: link:../tools
 
   packages/exec:
     dependencies:
