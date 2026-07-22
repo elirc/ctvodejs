@@ -64,6 +64,7 @@ export interface McpConnectOptions {
 type ManagerState = "closed" | "closing" | "open";
 
 interface ConnectionEntry {
+    controller: AbortController;
     promise: Promise<ConfiguredMcpConnection>;
     ready: boolean;
 }
@@ -143,10 +144,15 @@ export class McpConnectionManager {
         }
 
         const entry: ConnectionEntry = {
+            controller: new AbortController(),
             promise: Promise.resolve(undefined as never),
             ready: false,
         };
-        entry.promise = this.#start(provider, options).then((connection) => {
+        const signal =
+            options.signal === undefined
+                ? entry.controller.signal
+                : AbortSignal.any([options.signal, entry.controller.signal]);
+        entry.promise = this.#start(provider, { signal }).then((connection) => {
             entry.ready = true;
             return connection;
         });
@@ -172,6 +178,7 @@ export class McpConnectionManager {
         if (entry === undefined) return false;
         this.#connections.delete(name);
         this.#disconnecting.add(name);
+        entry.controller.abort();
         try {
             const connection = await entry.promise;
             await connection.client.close();
@@ -274,6 +281,7 @@ export class McpConnectionManager {
         this.#state = "closing";
         const entries = [...this.#connections.values()];
         this.#connections.clear();
+        for (const entry of entries) entry.controller.abort();
         await Promise.all(
             entries.map(async (entry) => {
                 try {

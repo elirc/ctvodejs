@@ -15,6 +15,7 @@ import { McpConnectionManager } from "./connection-manager.js";
 import { MCP_PROTOCOL_VERSION } from "./protocol.js";
 import { createStdioMcpTransport } from "./stdio-transport.js";
 import { TranscriptMcpTransport } from "./transcript-transport.js";
+import type { McpTransport } from "./transport.js";
 
 const fixture_path = fileURLToPath(new URL("../fixtures/stdio-server.mjs", import.meta.url));
 const managers: McpConnectionManager[] = [];
@@ -132,6 +133,40 @@ describe("McpConnectionManager", () => {
         await expect(item.connect("remote")).rejects.toMatchObject({ kind: "credential" });
         expect(create_http_transport).not.toHaveBeenCalled();
         expect(item.statuses()[0]?.state).toBe("disconnected");
+    });
+
+    it("aborts and closes an HTTP transport when manager close races startup", async () => {
+        let close_count = 0;
+        let closed = false;
+        const hanging_transport: McpTransport = {
+            async request(_message, options) {
+                await new Promise<never>((_resolve, reject) => {
+                    const abort = () =>
+                        reject(new DOMException("fixture startup cancelled", "AbortError"));
+                    if (options?.signal?.aborted === true) abort();
+                    else options?.signal?.addEventListener("abort", abort, { once: true });
+                });
+            },
+            async notify() {},
+            async close() {
+                if (!closed) close_count += 1;
+                closed = true;
+            },
+        };
+        const item = await manager([httpProvider({ api_key_env: undefined })], {
+            environment: {},
+            create_http_transport: () => hanging_transport,
+        });
+
+        const connecting = item.connect("remote");
+        await Promise.resolve();
+        await item.close();
+
+        await expect(connecting).rejects.toBeDefined();
+        expect(close_count).toBe(1);
+        expect(item.statuses()).toEqual([
+            { enabled: true, name: "remote", state: "disconnected", transport: "http" },
+        ]);
     });
 
     it("connects one configured provider, publishes tools, and reports safe status", async () => {
