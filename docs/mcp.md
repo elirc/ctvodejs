@@ -34,20 +34,30 @@ credentials, or access the network.
   or a configurable page bound.
 - `mcpToolToDefinition` reuses `@ctvodejs/llm`'s `ToolDefinition`; it does not
   invent a parallel model contract.
+- Canonical model-facing names contain readable, bounded server/tool segments
+  plus a SHA-256-derived suffix. The executor keeps an immutable mapping back
+  to the exact server and raw tool name and rejects catalog collisions.
 - MCP descriptions and results remain untrusted server data.
 - JSON-RPC errors throw structured `McpClientError` values because the protocol
   exchange failed.
 - A successful `tools/call` response with `isError: true` remains a normal tool
-  result so a model can inspect the feedback and self-correct.
+  protocol result. The tool adapter preserves it as a structured error outcome;
+  the current bounded agent loop then stops rather than treating it as success.
 
-Production integration must place user consent and policy checks above
-`callTool`. This package intentionally does not imply authorization merely
-because a server advertised a tool.
+`createMcpToolRegistry` places one-shot consent above `callTool`. Every remote
+invocation emits `permission.requested`, shows the approval resolver the exact
+server, raw tool, untrusted description, and arguments, then persists
+`permission.resolved`. Only `allow` reaches the MCP client. Deny, follow-up,
+cancellation, invalid resolver output, resolver failure, missing event sinks,
+and cancellation races all fail closed without dispatch.
+
+Approval is not cached. Advertising a remote tool never implies authorization.
 
 ## Offline demo
 
 ```powershell
 pnpm --filter ctvodejs start -- mcp-demo
+pnpm --filter ctvodejs start -- agent-mcp-demo
 ```
 
 The command verifies this transcript without external services:
@@ -58,7 +68,8 @@ The command verifies this transcript without external services:
 4. `tools/call`
 
 It prints the server name, canonical model-facing tool name, and fixture result
-as one JSON object.
+as one JSON object. `agent-mcp-demo` extends that transcript through model tool
+selection, explicit approval, linked tool output, and a second model request.
 
 ## Junior SWE review exercise
 
@@ -70,6 +81,8 @@ transcript test. Ask these questions at each boundary:
 - Does failure mean the wire exchange failed, or the remote tool reported an
   execution error?
 - What resource bound stops a server or transport from hanging the host?
+- Can any decision other than `allow` reach `client.callTool`?
+- Do permission events persist before remote authority is exercised?
 
 Stdio/HTTP transports, command allowlisting, OAuth, resources, prompts, client
 features, connection pooling, and cache invalidation remain later slices.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { McpClient } from "./client.js";
-import { mcpToolToDefinition } from "./conversion.js";
+import { canonicalMcpToolName, mcpToolToDefinition } from "./conversion.js";
 import { McpClientError } from "./errors.js";
 import { MCP_PROTOCOL_VERSION, type JsonRpcNotification, type JsonRpcRequest } from "./protocol.js";
 import { TranscriptMcpTransport } from "./transcript-transport.js";
@@ -85,7 +85,7 @@ describe("McpClient lifecycle and tools", () => {
         expect(mcpToolToDefinition("fixture", tools[0] as (typeof tools)[number])).toEqual({
             type: "function",
             function: {
-                name: "mcp::fixture::first",
+                name: canonicalMcpToolName("fixture", "first"),
                 description: "First tool",
                 parameters: { type: "object", properties: {} },
             },

@@ -126,6 +126,9 @@ importers:
       '@ctvodejs/llm':
         specifier: workspace:*
         version: link:../llm
+      '@ctvodejs/mcp':
+        specifier: workspace:*
+        version: link:../mcp
       '@ctvodejs/safety':
         specifier: workspace:*
         version: link:../safety
