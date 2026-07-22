@@ -22,6 +22,13 @@ export class WorkspaceWriteSymlinkError extends Error {
     }
 }
 
+export class WorkspaceSymlinkError extends Error {
+    constructor(readonly candidate: string) {
+        super(`refusing to access path through symbolic link: ${JSON.stringify(candidate)}`);
+        this.name = "WorkspaceSymlinkError";
+    }
+}
+
 export interface WorkspaceWriteTarget {
     canonical_path: string;
     canonical_root: string;
@@ -50,6 +57,28 @@ export async function ensureWorkspaceContained(
     const canonical_root = await realpath(workspace_root);
     const resolved_candidate = path.resolve(canonical_root, candidate);
     const canonical_candidate = await realpath(resolved_candidate);
+    requireContained(canonical_root, canonical_candidate);
+    return canonical_candidate;
+}
+
+export async function ensureWorkspaceContainedWithoutLinks(
+    workspace_root: string,
+    candidate: string,
+): Promise<string> {
+    const canonical_root = await realpath(workspace_root);
+    const resolved_candidate = path.resolve(canonical_root, candidate);
+    requireContained(canonical_root, resolved_candidate);
+
+    const relative = path.relative(canonical_root, resolved_candidate);
+    let cursor = canonical_root;
+    for (const segment of relative.split(path.sep).filter((part) => part !== "")) {
+        cursor = path.join(cursor, segment);
+        if ((await lstat(cursor)).isSymbolicLink()) {
+            throw new WorkspaceSymlinkError(candidate);
+        }
+    }
+
+    const canonical_candidate = await realpath(cursor);
     requireContained(canonical_root, canonical_candidate);
     return canonical_candidate;
 }

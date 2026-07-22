@@ -5,8 +5,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
     ensureWorkspaceContained,
+    ensureWorkspaceContainedWithoutLinks,
     resolveWorkspaceWriteTarget,
     WorkspaceEscapeError,
+    WorkspaceSymlinkError,
     WorkspaceWriteSymlinkError,
 } from "./workspace.js";
 
@@ -16,6 +18,25 @@ afterEach(async () => {
     await Promise.all(
         cleanup_paths.splice(0).map((entry) => rm(entry, { force: true, recursive: true })),
     );
+});
+
+describe("ensureWorkspaceContainedWithoutLinks", () => {
+    it("accepts ordinary descendants and rejects internal directory links", async () => {
+        const { workspace } = await fixture();
+        await writeFile(path.join(workspace, "src", "file.txt"), "text");
+        await symlink(
+            path.join(workspace, "src"),
+            path.join(workspace, "source-link"),
+            process.platform === "win32" ? "junction" : "dir",
+        );
+
+        await expect(ensureWorkspaceContainedWithoutLinks(workspace, "src/file.txt")).resolves.toBe(
+            path.join(workspace, "src", "file.txt"),
+        );
+        await expect(
+            ensureWorkspaceContainedWithoutLinks(workspace, "source-link/file.txt"),
+        ).rejects.toBeInstanceOf(WorkspaceSymlinkError);
+    });
 });
 
 async function fixture(): Promise<{ outside: string; workspace: string }> {

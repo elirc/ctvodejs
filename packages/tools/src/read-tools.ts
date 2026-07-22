@@ -4,6 +4,7 @@ import type { JsonValue } from "@ctvodejs/llm";
 import { ensureWorkspaceContained } from "@ctvodejs/safety";
 
 import { type RegisteredTool, type ToolExecutionResult, ToolRegistry } from "./registry.js";
+import { createCodeSearchTool } from "./code-search-tool.js";
 
 const default_max_bytes = 128 * 1024;
 const hard_max_bytes = 1024 * 1024;
@@ -140,5 +141,8 @@ export function createListDirectoryTool(): RegisteredTool {
 }
 
 export function createReadOnlyToolRegistry() {
-    return new ToolRegistry().register(createReadFileTool()).register(createListDirectoryTool());
+    return new ToolRegistry()
+        .register(createReadFileTool())
+        .register(createListDirectoryTool())
+        .register(createCodeSearchTool());
 }

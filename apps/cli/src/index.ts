@@ -51,6 +51,7 @@ Usage:
   ctvodejs agent-command-demo <allow|deny> <program> [args...]
   ctvodejs agent-write-demo <create|replace|deny>
   ctvodejs agent-patch-demo
+  ctvodejs agent-search-demo [query]
 
 Commands:
   event-demo  Emit a minimal thread lifecycle as newline-delimited JSON.
@@ -65,6 +66,7 @@ Commands:
   agent-command-demo  Exercise approval-gated command flow with a dry-run executor.
   agent-write-demo  Exercise previewed file writes in a disposable workspace.
   agent-patch-demo  Exercise a transactional multi-file patch in a disposable workspace.
+  agent-search-demo  Exercise bounded literal code search in a disposable workspace.
 `;
 
 export interface AgentDemoResult {
@@ -489,6 +491,108 @@ async function runOfflinePatchDemo(): Promise<AgentDemoResult> {
     }
 }
 
+async function runOfflineSearchDemo(query: string): Promise<AgentDemoResult> {
+    const fixture_root = await mkdtemp(path.join(tmpdir(), "ctvodejs-search-demo-"));
+    const workspace_root = path.join(fixture_root, "workspace");
+    const session_id = `search-demo-${randomUUID()}`;
+    try {
+        await mkdir(path.join(workspace_root, "src"), { recursive: true });
+        await Promise.all([
+            writeFile(
+                path.join(workspace_root, "src", "first.ts"),
+                `export const value = "${query}";\n`,
+            ),
+            writeFile(
+                path.join(workspace_root, "src", "second.ts"),
+                `// ${query} appears here too\n`,
+            ),
+        ]);
+        const registry = createReadOnlyToolRegistry();
+        const journal = new MemoryEventJournal();
+        const provider = queuedProvider([
+            new ScriptedProvider([
+                {
+                    event: {
+                        type: "tool_call.started",
+                        call_id: "call-search",
+                        name: "code_search",
+                    },
+                },
+                {
+                    event: {
+                        type: "tool_call.delta",
+                        call_id: "call-search",
+                        delta: JSON.stringify({ query, path: "src", glob: "*.ts" }),
+                    },
+                },
+                {
+                    event: {
+                        type: "done",
+                        response: {
+                            model: "scripted-search-demo",
+                            finish_reason: "tool_calls",
+                            tool_references: [],
+                        },
+                    },
+                },
+            ]),
+            new ScriptedProvider([
+                {
+                    event: {
+                        type: "text.delta",
+                        delta: `Bounded search completed for ${query}.`,
+                    },
+                },
+                {
+                    event: {
+                        type: "done",
+                        response: {
+                            model: "scripted-search-demo",
+                            finish_reason: "stop",
+                            tool_references: [],
+                        },
+                    },
+                },
+            ]),
+        ]);
+        const session = await AgentSession.create({
+            thread_id: `thread-${randomUUID()}`,
+            session_id,
+            model: "scripted-search-demo",
+            provider,
+            journal,
+            tool_definitions: registry.definitions(),
+        });
+        const outcome = await session.runWithTools(
+            `Search for ${query}`,
+            (call, options) =>
+                registry.execute(call, {
+                    workspace_root,
+                    signal: options.signal,
+                    emit: options.emit,
+                }),
+            { max_tool_rounds: 1 },
+        );
+        const tool_output = journal.events.find(
+            (event) => event.type === "item.completed" && event.item.type === "tool_output",
+        );
+        if (
+            outcome.type !== "final" ||
+            tool_output?.type !== "item.completed" ||
+            tool_output.item.type !== "tool_output" ||
+            !tool_output.item.output.includes("src/first.ts:1") ||
+            !tool_output.item.output.includes("src/second.ts:1")
+        ) {
+            throw new Error("search demo verification failed");
+        }
+        const content = outcome.result.response.content ?? "";
+        await session.complete({ result: content });
+        return { content, session_id };
+    } finally {
+        await rm(fixture_root, { force: true, recursive: true });
+    }
+}
+
 async function runOfflineAgentDemo(prompt: string): Promise<AgentDemoResult> {
     const session_id = `demo-${randomUUID()}`;
     const journal = await SessionEventStore.open({
@@ -546,6 +650,7 @@ export interface CliDependencies {
     ) => Promise<AgentDemoResult>;
     runAgentWriteDemo?: (mode: WriteDemoMode) => Promise<AgentDemoResult>;
     runAgentPatchDemo?: () => Promise<AgentDemoResult>;
+    runAgentSearchDemo?: (query: string) => Promise<AgentDemoResult>;
 }
 
 const defaultDependencies: CliDependencies = {
@@ -559,6 +664,7 @@ const defaultDependencies: CliDependencies = {
     runAgentCommandDemo: runOfflineCommandDemo,
     runAgentWriteDemo: runOfflineWriteDemo,
     runAgentPatchDemo: runOfflinePatchDemo,
+    runAgentSearchDemo: runOfflineSearchDemo,
 };
 
 export async function runCli(
@@ -771,6 +877,20 @@ export async function runCli(
         if (positionals[0] === "agent-patch-demo" && positionals.length === 1) {
             try {
                 const result = await (dependencies.runAgentPatchDemo ?? runOfflinePatchDemo)();
+                io.stdout(result.content);
+                io.stdout(`Session: ${result.session_id}`);
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
+        if (positionals[0] === "agent-search-demo" && positionals.length <= 2) {
+            const query = positionals[1] ?? "needle";
+            try {
+                const result = await (dependencies.runAgentSearchDemo ?? runOfflineSearchDemo)(
+                    query,
+                );
                 io.stdout(result.content);
                 io.stdout(`Session: ${result.session_id}`);
                 return 0;
