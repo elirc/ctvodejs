@@ -20,6 +20,7 @@
         "@ctvodejs/llm": "workspace:*",
         "@ctvodejs/safety": "workspace:*",
         "@ctvodejs/session-store": "workspace:*",
+        "@ctvodejs/skills": "workspace:*",
         "@ctvodejs/tools": "workspace:*"
     }
 }
