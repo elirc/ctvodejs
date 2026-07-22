@@ -84,6 +84,20 @@ describe("runCli", () => {
         expect(JSON.stringify(capture)).not.toContain(apiKey);
     });
 
+    it("checks Anthropic configuration locally without making a request", async () => {
+        const capture = captureIo();
+        const apiKey = "secret-anthropic-key";
+
+        expect(
+            await runCli(["provider-check", "anthropic"], capture.io, {
+                loadConfig: vi.fn(),
+                environment: { ANTHROPIC_API_KEY: apiKey },
+            }),
+        ).toBe(0);
+        expect(capture.stdout).toEqual(["anthropic provider configuration is valid."]);
+        expect(JSON.stringify(capture)).not.toContain(apiKey);
+    });
+
     it("inspects command policy without executing the command", async () => {
         const capture = captureIo();
         const evaluate = vi.fn().mockReturnValue({

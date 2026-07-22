@@ -1,4 +1,7 @@
 export * from "./errors.js";
+export * from "./anthropic/adapter.js";
+export * from "./anthropic/stream.js";
+export * from "./anthropic/wire.js";
 export * from "./openai-compat/adapter.js";
 export * from "./openai-compat/sse.js";
 export * from "./openai-compat/wire.js";

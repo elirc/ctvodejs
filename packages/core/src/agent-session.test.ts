@@ -104,7 +104,14 @@ describe("AgentSession", () => {
                     usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
                 },
             },
-            { event: { type: "done", response: response() } },
+            {
+                event: {
+                    type: "done",
+                    response: response({
+                        reasoning_details: ['{"type":"thinking","signature":"signed"}'],
+                    }),
+                },
+            },
         ]);
         const journal = new MemoryEventJournal();
         const session = await createSession(provider, journal);
@@ -118,6 +125,7 @@ describe("AgentSession", () => {
                 role: "assistant",
                 content: "hello",
                 reasoning: "check",
+                reasoning_details: ['{"type":"thinking","signature":"signed"}'],
                 phase: "final_answer",
             },
         ]);

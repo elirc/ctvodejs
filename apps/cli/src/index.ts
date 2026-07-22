@@ -12,6 +12,7 @@ import { AgentSession, MemoryEventJournal } from "@ctvodejs/core";
 import { DryRunCommandExecutor } from "@ctvodejs/exec";
 import { serializeThreadEvent, type ThreadEvent } from "@ctvodejs/exec-events";
 import {
+    createAnthropicProvider,
     createOpenAIProvider,
     createOpenRouterProvider,
     generate,
@@ -42,7 +43,7 @@ Usage:
   ctvodejs event-demo
   ctvodejs config-check [path]
   ctvodejs llm-demo
-  ctvodejs provider-check <openai|openrouter>
+  ctvodejs provider-check <anthropic|openai|openrouter>
   ctvodejs exec-policy <program> [args...]
   ctvodejs session-list [workspace]
   ctvodejs session-inspect <session-id> [workspace]
@@ -737,20 +738,31 @@ export async function runCli(
         if (positionals[0] === "provider-check" && positionals.length === 2) {
             const providerName = positionals[1];
             const environment = dependencies.environment ?? process.env;
-            const keyVariable = providerName === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY";
-            const apiKey = environment[keyVariable];
-            if (providerName !== "openai" && providerName !== "openrouter") {
+            if (
+                providerName !== "anthropic" &&
+                providerName !== "openai" &&
+                providerName !== "openrouter"
+            ) {
                 io.stderr(`Unknown provider: ${providerName}`);
                 return 2;
             }
+            const keyVariable =
+                providerName === "anthropic"
+                    ? "ANTHROPIC_API_KEY"
+                    : providerName === "openai"
+                      ? "OPENAI_API_KEY"
+                      : "OPENROUTER_API_KEY";
+            const apiKey = environment[keyVariable];
             if (apiKey === undefined || apiKey.trim() === "") {
                 io.stderr(`${keyVariable} is not configured.`);
                 return 1;
             }
             const provider =
-                providerName === "openai"
-                    ? createOpenAIProvider({ api_key: apiKey })
-                    : createOpenRouterProvider({ api_key: apiKey });
+                providerName === "anthropic"
+                    ? createAnthropicProvider({ api_key: apiKey })
+                    : providerName === "openai"
+                      ? createOpenAIProvider({ api_key: apiKey })
+                      : createOpenRouterProvider({ api_key: apiKey });
             provider.validateRequest({
                 model: "configuration-check",
                 messages: [textMessage("user", "configuration check")],

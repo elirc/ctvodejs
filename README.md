@@ -17,6 +17,7 @@ pnpm --filter ctvodejs start -- event-demo
 pnpm --filter ctvodejs start -- config-check ./vtcode.toml
 pnpm --filter ctvodejs start -- llm-demo
 pnpm --filter ctvodejs start -- provider-check openai
+pnpm --filter ctvodejs start -- provider-check anthropic
 pnpm --filter ctvodejs start -- exec-policy git status
 pnpm --filter ctvodejs start -- session-list
 pnpm --filter ctvodejs start -- session-inspect <session-id>
