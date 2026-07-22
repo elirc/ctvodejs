@@ -32,6 +32,9 @@ importers:
       '@ctvodejs/llm':
         specifier: workspace:*
         version: link:../../packages/llm
+      '@ctvodejs/safety':
+        specifier: workspace:*
+        version: link:../../packages/safety
 
   packages/config:
     dependencies:
@@ -42,6 +45,15 @@ importers:
         specifier: ^4.0.0
         version: 4.4.3
 
+  packages/exec:
+    dependencies:
+      '@ctvodejs/exec-events':
+        specifier: workspace:*
+        version: link:../exec-events
+      '@ctvodejs/safety':
+        specifier: workspace:*
+        version: link:../safety
+
   packages/exec-events:
     dependencies:
       zod:
@@ -49,6 +61,8 @@ importers:
         version: 4.4.3
 
   packages/llm: {}
+
+  packages/safety: {}
 
 packages:
 
