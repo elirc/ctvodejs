@@ -151,4 +151,24 @@ describe("runCli", () => {
         expect(runAgentDemo).toHaveBeenCalledWith("review this");
         expect(capture.stdout).toEqual(["Offline agent received: review this", "Session: demo-1"]);
     });
+
+    it("runs the read-only tools demo through an injected boundary", async () => {
+        const capture = captureIo();
+        const runAgentToolsDemo = vi.fn().mockResolvedValue({
+            content: "Read-only tool completed for README.md.",
+            session_id: "tools-demo-1",
+        });
+
+        expect(
+            await runCli(["agent-tools-demo", "README.md"], capture.io, {
+                loadConfig: vi.fn(),
+                runAgentToolsDemo,
+            }),
+        ).toBe(0);
+        expect(runAgentToolsDemo).toHaveBeenCalledWith("README.md");
+        expect(capture.stdout).toEqual([
+            "Read-only tool completed for README.md.",
+            "Session: tools-demo-1",
+        ]);
+    });
 });

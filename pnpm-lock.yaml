@@ -41,6 +41,9 @@ importers:
       '@ctvodejs/session-store':
         specifier: workspace:*
         version: link:../../packages/session-store
+      '@ctvodejs/tools':
+        specifier: workspace:*
+        version: link:../../packages/tools
 
   packages/config:
     dependencies:
@@ -87,6 +90,15 @@ importers:
       '@ctvodejs/exec-events':
         specifier: workspace:*
         version: link:../exec-events
+
+  packages/tools:
+    dependencies:
+      '@ctvodejs/llm':
+        specifier: workspace:*
+        version: link:../llm
+      '@ctvodejs/safety':
+        specifier: workspace:*
+        version: link:../safety
 
 packages:
 

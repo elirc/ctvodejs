@@ -11,6 +11,7 @@ import {
     createOpenAIProvider,
     createOpenRouterProvider,
     generate,
+    type LLMProvider,
     ScriptedProvider,
     textMessage,
 } from "@ctvodejs/llm";
@@ -21,6 +22,7 @@ import {
     SessionEventStore,
     type SessionManifest,
 } from "@ctvodejs/session-store";
+import { createReadOnlyToolRegistry } from "@ctvodejs/tools";
 
 const version = "0.1.0";
 const helpText = `ctvodejs ${version}
@@ -36,6 +38,7 @@ Usage:
   ctvodejs session-list [workspace]
   ctvodejs session-inspect <session-id> [workspace]
   ctvodejs agent-demo [prompt...]
+  ctvodejs agent-tools-demo [path]
 
 Commands:
   event-demo  Emit a minimal thread lifecycle as newline-delimited JSON.
@@ -46,11 +49,95 @@ Commands:
   session-list  List persisted sessions without modifying them.
   session-inspect  Print one persisted session manifest without modifying it.
   agent-demo  Run one offline scripted agent turn and persist its lifecycle.
+  agent-tools-demo  Run an offline, workspace-contained read-tool continuation.
 `;
 
 export interface AgentDemoResult {
     content: string;
     session_id: string;
+}
+
+function queuedProvider(providers: readonly ScriptedProvider[]): LLMProvider {
+    let request_index = 0;
+    return {
+        name: "scripted-tool-demo",
+        capabilities: (model) =>
+            providers[0]?.capabilities(model) ?? new ScriptedProvider([]).capabilities(model),
+        validateRequest: (request) => providers[0]?.validateRequest(request),
+        stream(request, options) {
+            const provider = providers[request_index];
+            request_index += 1;
+            if (provider === undefined) {
+                throw new Error("scripted tool demo received too many model requests");
+            }
+            return provider.stream(request, options);
+        },
+    };
+}
+
+async function runOfflineToolsDemo(requested_path: string): Promise<AgentDemoResult> {
+    const session_id = `tools-demo-${randomUUID()}`;
+    const registry = createReadOnlyToolRegistry();
+    const journal = await SessionEventStore.open({ workspace_root: process.cwd(), session_id });
+    const provider = queuedProvider([
+        new ScriptedProvider([
+            { event: { type: "tool_call.started", call_id: "call-read", name: "read_file" } },
+            {
+                event: {
+                    type: "tool_call.delta",
+                    call_id: "call-read",
+                    delta: JSON.stringify({ path: requested_path, max_bytes: 4096 }),
+                },
+            },
+            {
+                event: {
+                    type: "done",
+                    response: {
+                        model: "scripted-tool-demo",
+                        finish_reason: "tool_calls",
+                        tool_references: [],
+                    },
+                },
+            },
+        ]),
+        new ScriptedProvider([
+            {
+                event: {
+                    type: "text.delta",
+                    delta: `Read-only tool completed for ${requested_path}.`,
+                },
+            },
+            {
+                event: {
+                    type: "done",
+                    response: {
+                        model: "scripted-tool-demo",
+                        finish_reason: "stop",
+                        tool_references: [],
+                    },
+                },
+            },
+        ]),
+    ]);
+    const session = await AgentSession.create({
+        thread_id: `thread-${randomUUID()}`,
+        session_id,
+        model: "scripted-tool-demo",
+        provider,
+        journal,
+        tool_definitions: registry.definitions(),
+    });
+    const outcome = await session.runWithTools(
+        `Read ${requested_path}`,
+        (call, options) =>
+            registry.execute(call, { workspace_root: process.cwd(), signal: options.signal }),
+        { max_tool_rounds: 1 },
+    );
+    if (outcome.type !== "final") {
+        throw new Error(`tool demo stopped with outcome: ${outcome.type}`);
+    }
+    await session.complete({ result: outcome.result.response.content, durable: true });
+    return { content: outcome.result.response.content ?? "", session_id };
 }
 
 async function runOfflineAgentDemo(prompt: string): Promise<AgentDemoResult> {
@@ -102,6 +189,7 @@ export interface CliDependencies {
     listSessions?: (workspace_root: string) => Promise<SessionManifest[]>;
     readSessionManifest?: (workspace_root: string, session_id: string) => Promise<SessionManifest>;
     runAgentDemo?: (prompt: string) => Promise<AgentDemoResult>;
+    runAgentToolsDemo?: (path: string) => Promise<AgentDemoResult>;
 }
 
 const defaultDependencies: CliDependencies = {
@@ -111,6 +199,7 @@ const defaultDependencies: CliDependencies = {
     listSessions,
     readSessionManifest,
     runAgentDemo: runOfflineAgentDemo,
+    runAgentToolsDemo: runOfflineToolsDemo,
 };
 
 export async function runCli(
@@ -258,6 +347,20 @@ export async function runCli(
             const prompt = positionals.slice(1).join(" ").trim() || "Hello from ctvodejs";
             try {
                 const result = await (dependencies.runAgentDemo ?? runOfflineAgentDemo)(prompt);
+                io.stdout(result.content);
+                io.stdout(`Session: ${result.session_id}`);
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
+        if (positionals[0] === "agent-tools-demo" && positionals.length <= 2) {
+            const requested_path = positionals[1] ?? "README.md";
+            try {
+                const result = await (dependencies.runAgentToolsDemo ?? runOfflineToolsDemo)(
+                    requested_path,
+                );
                 io.stdout(result.content);
                 io.stdout(`Session: ${result.session_id}`);
                 return 0;
