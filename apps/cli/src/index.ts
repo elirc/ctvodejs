@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
-import { loadConfig } from "@ctvodejs/config";
+import { loadConfig, type McpClientConfig } from "@ctvodejs/config";
 import { AgentSession, MemoryEventJournal } from "@ctvodejs/core";
 import { DryRunCommandExecutor } from "@ctvodejs/exec";
 import { serializeThreadEvent, type ThreadEvent } from "@ctvodejs/exec-events";
@@ -26,6 +26,7 @@ import {
     createStdioMcpTransport,
     MCP_PROTOCOL_VERSION,
     McpClient,
+    McpConnectionManager,
     mcpToolToDefinition,
     TranscriptMcpTransport,
 } from "@ctvodejs/mcp";
@@ -58,6 +59,7 @@ Usage:
   ctvodejs llm-demo
   ctvodejs mcp-demo
   ctvodejs mcp-stdio-demo
+  ctvodejs mcp-server-check <name> [config]
   ctvodejs provider-check <anthropic|openai|openrouter>
   ctvodejs skills-list [root]
   ctvodejs exec-policy <program> [args...]
@@ -78,6 +80,7 @@ Commands:
   llm-demo  Exercise provider-neutral streaming without external credentials.
   mcp-demo  Exercise MCP initialization, tool discovery, and a tool call offline.
   mcp-stdio-demo  Run the same MCP lifecycle across a policy-gated child process.
+  mcp-server-check  Explicitly connect, inspect, and close one configured MCP provider.
   provider-check  Validate provider credentials locally without making a request.
   skills-list  Discover and validate skill metadata without loading instructions.
   exec-policy  Inspect a command policy decision without executing the command.
@@ -102,6 +105,12 @@ export interface McpDemoResult {
     content: string;
     server_name: string;
     tool_name: string;
+}
+
+export interface McpServerCheckResult {
+    provider_name: string;
+    tool_count: number;
+    tools: string[];
 }
 
 export type CommandDemoDecision = "allow" | "deny";
@@ -229,6 +238,29 @@ async function runStdioMcpDemo(): Promise<McpDemoResult> {
         };
     } finally {
         await client.close();
+    }
+}
+
+async function runConfiguredMcpServerCheck(
+    name: string,
+    config: McpClientConfig,
+    workspace_root: string,
+    environment: NodeJS.ProcessEnv,
+): Promise<McpServerCheckResult> {
+    const manager = new McpConnectionManager({
+        config,
+        workspace_root,
+        environment,
+    });
+    try {
+        const connection = await manager.connect(name);
+        return {
+            provider_name: name,
+            tool_count: connection.tools.length,
+            tools: connection.tools.map((tool) => tool.name).sort(),
+        };
+    } finally {
+        await manager.close();
     }
 }
 
@@ -1069,6 +1101,12 @@ export interface CliDependencies {
     runAgentSearchDemo?: (query: string) => Promise<AgentDemoResult>;
     runMcpDemo?: () => Promise<McpDemoResult>;
     runMcpStdioDemo?: () => Promise<McpDemoResult>;
+    runMcpServerCheck?: (
+        name: string,
+        config: McpClientConfig,
+        workspace_root: string,
+        environment: NodeJS.ProcessEnv,
+    ) => Promise<McpServerCheckResult>;
 }
 
 const defaultDependencies: CliDependencies = {
@@ -1087,6 +1125,7 @@ const defaultDependencies: CliDependencies = {
     runAgentSearchDemo: runOfflineSearchDemo,
     runMcpDemo: runOfflineMcpDemo,
     runMcpStdioDemo: runStdioMcpDemo,
+    runMcpServerCheck: runConfiguredMcpServerCheck,
 };
 
 export async function runCli(
@@ -1169,6 +1208,27 @@ export async function runCli(
         if (positionals[0] === "mcp-stdio-demo" && positionals.length === 1) {
             try {
                 const result = await (dependencies.runMcpStdioDemo ?? runStdioMcpDemo)();
+                io.stdout(JSON.stringify(result));
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
+        if (
+            positionals[0] === "mcp-server-check" &&
+            positionals.length >= 2 &&
+            positionals.length <= 3
+        ) {
+            const name = positionals[1];
+            if (name === undefined) return 2;
+            try {
+                const loaded = await dependencies.loadConfig({
+                    workspaceConfigPath: positionals[2],
+                });
+                const result = await (
+                    dependencies.runMcpServerCheck ?? runConfiguredMcpServerCheck
+                )(name, loaded.config.mcp, process.cwd(), dependencies.environment ?? process.env);
                 io.stdout(JSON.stringify(result));
                 return 0;
             } catch (error) {
