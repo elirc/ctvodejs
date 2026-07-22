@@ -17,6 +17,7 @@ import {
     createOpenRouterProvider,
     generate,
     type LLMProvider,
+    type LLMRequest,
     ScriptedProvider,
     textMessage,
 } from "@ctvodejs/llm";
@@ -32,7 +33,9 @@ import {
     createApplyPatchTool,
     createCommandTool,
     createReadOnlyToolRegistry,
+    createReadSkillTool,
     createWriteFileTool,
+    ToolRegistry,
 } from "@ctvodejs/tools";
 
 const version = "0.1.0";
@@ -51,6 +54,7 @@ Usage:
   ctvodejs session-inspect <session-id> [workspace]
   ctvodejs agent-demo [prompt...]
   ctvodejs agent-tools-demo [path]
+  ctvodejs agent-skill-demo
   ctvodejs agent-command-demo <allow|deny> <program> [args...]
   ctvodejs agent-write-demo <create|replace|deny>
   ctvodejs agent-patch-demo
@@ -67,6 +71,7 @@ Commands:
   session-inspect  Print one persisted session manifest without modifying it.
   agent-demo  Run one offline scripted agent turn and persist its lifecycle.
   agent-tools-demo  Run an offline, workspace-contained read-tool continuation.
+  agent-skill-demo  Exercise metadata advertisement and explicit skill activation offline.
   agent-command-demo  Exercise approval-gated command flow with a dry-run executor.
   agent-write-demo  Exercise previewed file writes in a disposable workspace.
   agent-patch-demo  Exercise a transactional multi-file patch in a disposable workspace.
@@ -81,7 +86,10 @@ export interface AgentDemoResult {
 export type CommandDemoDecision = "allow" | "deny";
 export type WriteDemoMode = "create" | "deny" | "replace";
 
-function queuedProvider(providers: readonly ScriptedProvider[]): LLMProvider {
+function queuedProvider(
+    providers: readonly ScriptedProvider[],
+    on_request?: (request: LLMRequest) => void,
+): LLMProvider {
     let request_index = 0;
     return {
         name: "scripted-tool-demo",
@@ -89,6 +97,7 @@ function queuedProvider(providers: readonly ScriptedProvider[]): LLMProvider {
             providers[0]?.capabilities(model) ?? new ScriptedProvider([]).capabilities(model),
         validateRequest: (request) => providers[0]?.validateRequest(request),
         stream(request, options) {
+            on_request?.(structuredClone(request));
             const provider = providers[request_index];
             request_index += 1;
             if (provider === undefined) {
@@ -97,6 +106,122 @@ function queuedProvider(providers: readonly ScriptedProvider[]): LLMProvider {
             return provider.stream(request, options);
         },
     };
+}
+
+async function runOfflineSkillDemo(): Promise<AgentDemoResult> {
+    const fixtureRoot = await mkdtemp(path.join(tmpdir(), "ctvodejs-skill-demo-"));
+    const skillsRoot = path.join(fixtureRoot, ".agents", "skills");
+    const skillPath = path.join(skillsRoot, "review-code");
+    const instructions = "Inspect the diff, prioritize correctness, and cite file evidence.";
+    const session_id = `skill-demo-${randomUUID()}`;
+    try {
+        await mkdir(skillPath, { recursive: true });
+        await writeFile(
+            path.join(skillPath, "SKILL.md"),
+            [
+                "---",
+                "name: review-code",
+                "description: Review code changes for correctness and regressions.",
+                "---",
+                instructions,
+            ].join("\n"),
+        );
+        const discovery = await discoverSkills([
+            { path: skillsRoot, scope: "repo", precedence: 30 },
+        ]);
+        if (discovery.skills.length !== 1 || discovery.diagnostics.length !== 0) {
+            throw new Error("skill demo discovery did not produce one valid skill");
+        }
+        const registry = new ToolRegistry().register(createReadSkillTool(discovery.skills));
+        const requests: LLMRequest[] = [];
+        const provider = queuedProvider(
+            [
+                new ScriptedProvider([
+                    {
+                        event: {
+                            type: "tool_call.started",
+                            call_id: "call-skill",
+                            name: "read_skill",
+                        },
+                    },
+                    {
+                        event: {
+                            type: "tool_call.delta",
+                            call_id: "call-skill",
+                            delta: JSON.stringify({ name: "review-code" }),
+                        },
+                    },
+                    {
+                        event: {
+                            type: "done",
+                            response: {
+                                model: "scripted-skill-demo",
+                                finish_reason: "tool_calls",
+                                tool_references: [],
+                            },
+                        },
+                    },
+                ]),
+                new ScriptedProvider([
+                    {
+                        event: {
+                            type: "text.delta",
+                            delta: "Activated review-code through explicit read_skill continuation.",
+                        },
+                    },
+                    {
+                        event: {
+                            type: "done",
+                            response: {
+                                model: "scripted-skill-demo",
+                                finish_reason: "stop",
+                                tool_references: [],
+                            },
+                        },
+                    },
+                ]),
+            ],
+            (request) => requests.push(request),
+        );
+        const journal = new MemoryEventJournal();
+        const session = await AgentSession.create({
+            thread_id: `thread-${randomUUID()}`,
+            session_id,
+            model: "scripted-skill-demo",
+            provider,
+            journal,
+            available_skills: discovery.skills,
+            tool_definitions: registry.definitions(),
+        });
+        const outcome = await session.runWithTools(
+            "Use the review-code skill",
+            (call, options) =>
+                registry.execute(call, {
+                    workspace_root: fixtureRoot,
+                    signal: options.signal,
+                    emit: options.emit,
+                }),
+            { max_tool_rounds: 1 },
+        );
+        if (outcome.type !== "final") {
+            throw new Error(`skill demo stopped with outcome: ${outcome.type}`);
+        }
+        const firstRequest = requests[0];
+        const secondRequest = requests[1];
+        if (
+            firstRequest?.system_prompt?.includes("review-code") !== true ||
+            firstRequest.system_prompt.includes(instructions) ||
+            secondRequest?.messages.some(
+                (message) => message.role === "tool" && message.content === instructions,
+            ) !== true
+        ) {
+            throw new Error("skill demo violated the advertise-then-activate boundary");
+        }
+        await session.complete({ result: outcome.result.response.content });
+        return { content: outcome.result.response.content ?? "", session_id };
+    } finally {
+        await rm(fixtureRoot, { force: true, recursive: true });
+    }
 }
 
 async function runOfflineToolsDemo(requested_path: string): Promise<AgentDemoResult> {
@@ -647,6 +772,7 @@ export interface CliDependencies {
     readSessionManifest?: (workspace_root: string, session_id: string) => Promise<SessionManifest>;
     runAgentDemo?: (prompt: string) => Promise<AgentDemoResult>;
     runAgentToolsDemo?: (path: string) => Promise<AgentDemoResult>;
+    runAgentSkillDemo?: () => Promise<AgentDemoResult>;
     runAgentCommandDemo?: (
         decision: CommandDemoDecision,
         program: string,
@@ -665,6 +791,7 @@ const defaultDependencies: CliDependencies = {
     readSessionManifest,
     runAgentDemo: runOfflineAgentDemo,
     runAgentToolsDemo: runOfflineToolsDemo,
+    runAgentSkillDemo: runOfflineSkillDemo,
     runAgentCommandDemo: runOfflineCommandDemo,
     runAgentWriteDemo: runOfflineWriteDemo,
     runAgentPatchDemo: runOfflinePatchDemo,
@@ -861,6 +988,17 @@ export async function runCli(
                 const result = await (dependencies.runAgentToolsDemo ?? runOfflineToolsDemo)(
                     requested_path,
                 );
+                io.stdout(result.content);
+                io.stdout(`Session: ${result.session_id}`);
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
+        if (positionals[0] === "agent-skill-demo" && positionals.length === 1) {
+            try {
+                const result = await (dependencies.runAgentSkillDemo ?? runOfflineSkillDemo)();
                 io.stdout(result.content);
                 io.stdout(`Session: ${result.session_id}`);
                 return 0;

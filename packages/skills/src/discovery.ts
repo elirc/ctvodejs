@@ -169,24 +169,43 @@ export async function discoverSkills(roots: readonly SkillRoot[]): Promise<Skill
     };
 }
 
-export async function loadSkill(skill: DiscoveredSkill): Promise<LoadedSkill> {
+export interface LoadSkillOptions {
+    signal?: AbortSignal;
+}
+
+function throwIfCancelled(signal?: AbortSignal): void {
+    if (signal?.aborted) {
+        throw new DOMException("Skill activation was cancelled", "AbortError");
+    }
+}
+
+export async function loadSkill(
+    skill: DiscoveredSkill,
+    options: LoadSkillOptions = {},
+): Promise<LoadedSkill> {
+    throwIfCancelled(options.signal);
     const skillStat = await lstat(skill.skill_path);
+    throwIfCancelled(options.signal);
     if (!skillStat.isDirectory() || skillStat.isSymbolicLink()) {
         throw new SkillValidationError("skill directory must remain a regular directory");
     }
     const skillRoot = await realpath(skill.skill_path);
+    throwIfCancelled(options.signal);
     if (!isWithin(skill.root_path, skillRoot)) {
         throw new SkillValidationError("skill directory resolves outside its discovery root");
     }
     const manifestStat = await lstat(skill.manifest_path);
+    throwIfCancelled(options.signal);
     if (!manifestStat.isFile() || manifestStat.isSymbolicLink()) {
         throw new SkillValidationError("SKILL.md must remain a regular file during activation");
     }
     const resolvedManifest = await realpath(skill.manifest_path);
+    throwIfCancelled(options.signal);
     if (!isWithin(skillRoot, resolvedManifest)) {
         throw new SkillValidationError("SKILL.md resolves outside its skill directory");
     }
-    const source = await readFile(resolvedManifest, "utf8");
+    const source = await readFile(resolvedManifest, { encoding: "utf8", signal: options.signal });
+    throwIfCancelled(options.signal);
     const { manifest, instructions } = parseSkillDocument(source, path.basename(skillRoot));
     return { ...skill, manifest, instructions };
 }

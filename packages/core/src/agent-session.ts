@@ -18,6 +18,7 @@ import {
     type ToolDefinition,
     type Usage as ProviderUsage,
 } from "@ctvodejs/llm";
+import { type DiscoveredSkill, renderSkillCatalog } from "@ctvodejs/skills";
 
 import type { AgentEventObserver, EventJournal, ObserverErrorHandler } from "./journal.js";
 import { StreamingLifecycle } from "./lifecycle.js";
@@ -36,6 +37,7 @@ export interface AgentSessionOptions {
     provider: LLMProvider;
     journal: EventJournal;
     system_prompt?: string;
+    available_skills?: readonly DiscoveredSkill[];
     initial_messages?: readonly Message[];
     tool_definitions?: readonly ToolDefinition[];
     observer?: AgentEventObserver;
@@ -136,7 +138,11 @@ export class AgentSession {
         this.#model = options.model;
         this.#provider = options.provider;
         this.#journal = options.journal;
-        this.#system_prompt = options.system_prompt;
+        const skillCatalog = renderSkillCatalog(options.available_skills ?? []);
+        const systemParts = [options.system_prompt, skillCatalog].filter(
+            (part): part is string => part !== undefined && part.trim() !== "",
+        );
+        this.#system_prompt = systemParts.length === 0 ? undefined : systemParts.join("\n\n");
         this.#observer = options.observer;
         this.#on_observer_error = options.on_observer_error;
         this.#id_factory = options.id_factory ?? randomUUID;
