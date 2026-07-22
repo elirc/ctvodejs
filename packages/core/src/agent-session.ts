@@ -15,6 +15,7 @@ import {
     StreamAssembler,
     type StreamEvent,
     type ToolCall,
+    type ToolDefinition,
     type Usage as ProviderUsage,
 } from "@ctvodejs/llm";
 
@@ -36,6 +37,7 @@ export interface AgentSessionOptions {
     journal: EventJournal;
     system_prompt?: string;
     initial_messages?: readonly Message[];
+    tool_definitions?: readonly ToolDefinition[];
     observer?: AgentEventObserver;
     on_observer_error?: ObserverErrorHandler;
     id_factory?: () => string;
@@ -50,6 +52,27 @@ export interface TurnResult {
     pending_tool_calls: readonly ToolCall[];
     turn_number: number;
 }
+
+export interface ToolResolution {
+    content: string;
+    is_error: boolean;
+    outcome: "cancelled" | "error" | "invalid_tool" | "success";
+}
+
+export type PendingToolResolver = (
+    call: ToolCall,
+    options: { signal?: AbortSignal },
+) => Promise<ToolResolution>;
+
+export interface ResolvedToolCall {
+    call: ToolCall;
+    result: ToolResolution;
+}
+
+export type ToolLoopOutcome =
+    | { type: "final"; result: TurnResult; tool_rounds: number }
+    | { type: "tool_error"; results: readonly ResolvedToolCall[]; tool_rounds: number }
+    | { type: "max_tool_rounds"; pending_tool_calls: readonly ToolCall[]; tool_rounds: number };
 
 export interface CompleteThreadOptions {
     subtype?: ThreadCompletionSubtype;
@@ -92,9 +115,11 @@ export class AgentSession {
     readonly #on_observer_error?: ObserverErrorHandler;
     readonly #id_factory: () => string;
     readonly #messages: Message[];
+    readonly #tool_definitions: readonly ToolDefinition[];
     #turn_count: number;
     #total_usage: EventUsage = { ...zero_usage };
     #pending_tool_calls: ToolCall[] = [];
+    #pending_tool_item_ids = new Map<string, string>();
     #active = false;
     #completed = false;
 
@@ -109,6 +134,7 @@ export class AgentSession {
         this.#on_observer_error = options.on_observer_error;
         this.#id_factory = options.id_factory ?? randomUUID;
         this.#messages = [...(options.initial_messages ?? [])];
+        this.#tool_definitions = [...(options.tool_definitions ?? [])];
         this.#turn_count = options.journal.manifest().turn_count;
     }
 
@@ -133,6 +159,116 @@ export class AgentSession {
     }
 
     async runTurn(user_input: string, options: RunTurnOptions = {}): Promise<TurnResult> {
+        if (user_input.trim() === "") {
+            throw new RangeError("user input must not be empty");
+        }
+        return await this.#runModelTurn(user_input, options);
+    }
+
+    async continueAfterTools(options: RunTurnOptions = {}): Promise<TurnResult> {
+        if (this.#messages.at(-1)?.role !== "tool") {
+            throw new Error("tool results must be appended before model continuation");
+        }
+        return await this.#runModelTurn(undefined, options);
+    }
+
+    async resolvePendingToolCalls(
+        resolver: PendingToolResolver,
+        options: RunTurnOptions = {},
+    ): Promise<ResolvedToolCall[]> {
+        if (this.#active) {
+            throw new Error("cannot resolve tools while an agent turn is active");
+        }
+        if (this.#pending_tool_calls.length === 0) {
+            throw new Error("there are no pending tool calls");
+        }
+        const resolved: ResolvedToolCall[] = [];
+        for (const call of this.#pending_tool_calls) {
+            const proposal_item_id = this.#pending_tool_item_ids.get(call.id) ?? call.id;
+            const output_item_id = `${proposal_item_id}:output`;
+            await this.#emit({
+                type: "item.started",
+                item: {
+                    id: output_item_id,
+                    type: "tool_output",
+                    call_id: proposal_item_id,
+                    tool_call_id: call.id,
+                    output: "",
+                    status: "in_progress",
+                },
+            });
+            let result: ToolResolution;
+            try {
+                result = await resolver(call, { signal: options.signal });
+            } catch (error) {
+                result = {
+                    content: error instanceof Error ? error.message : String(error),
+                    is_error: true,
+                    outcome: options.signal?.aborted ? "cancelled" : "error",
+                };
+            }
+            await this.#emit({
+                type: "item.completed",
+                item: {
+                    id: output_item_id,
+                    type: "tool_output",
+                    call_id: proposal_item_id,
+                    tool_call_id: call.id,
+                    output: result.content,
+                    status: result.is_error ? "failed" : "completed",
+                },
+            });
+            this.#messages.push({
+                role: "tool",
+                content: result.content,
+                tool_call_id: call.id,
+                origin_tool: call.function?.name ?? call.type,
+                metadata: { outcome: result.outcome, is_error: result.is_error },
+            });
+            resolved.push({ call: structuredClone(call), result });
+            if (result.is_error) {
+                break;
+            }
+        }
+        this.#pending_tool_calls = [];
+        this.#pending_tool_item_ids.clear();
+        await this.#journal.flush();
+        return resolved;
+    }
+
+    async runWithTools(
+        user_input: string,
+        resolver: PendingToolResolver,
+        options: RunTurnOptions & { max_tool_rounds?: number } = {},
+    ): Promise<ToolLoopOutcome> {
+        const max_tool_rounds = options.max_tool_rounds ?? 4;
+        if (!Number.isSafeInteger(max_tool_rounds) || max_tool_rounds < 0) {
+            throw new RangeError("max_tool_rounds must be a non-negative safe integer");
+        }
+        let result = await this.runTurn(user_input, options);
+        let tool_rounds = 0;
+        while (result.pending_tool_calls.length > 0) {
+            if (tool_rounds >= max_tool_rounds) {
+                return {
+                    type: "max_tool_rounds",
+                    pending_tool_calls: result.pending_tool_calls,
+                    tool_rounds,
+                };
+            }
+            const resolutions = await this.resolvePendingToolCalls(resolver, options);
+            tool_rounds += 1;
+            if (resolutions.some((resolution) => resolution.result.is_error)) {
+                return { type: "tool_error", results: resolutions, tool_rounds };
+            }
+            result = await this.continueAfterTools(options);
+        }
+        return { type: "final", result, tool_rounds };
+    }
+
+    async #runModelTurn(
+        user_input: string | undefined,
+        options: RunTurnOptions,
+    ): Promise<TurnResult> {
         if (this.#completed) {
             throw new Error("agent session is completed");
         }
@@ -142,19 +278,19 @@ export class AgentSession {
         if (this.#pending_tool_calls.length > 0) {
             throw new PendingToolCallsError(this.pendingToolCalls());
         }
-        if (user_input.trim() === "") {
-            throw new RangeError("user input must not be empty");
-        }
-
         this.#active = true;
-        this.#messages.push({ role: "user", content: user_input });
+        if (user_input !== undefined) {
+            this.#messages.push({ role: "user", content: user_input });
+        }
         const lifecycle = new StreamingLifecycle(this.#id_factory);
         const assembler = new StreamAssembler();
         let stream_usage: ProviderUsage | undefined;
         try {
             await this.#emit({ type: "turn.started" });
         } catch (error) {
-            this.#messages.pop();
+            if (user_input !== undefined) {
+                this.#messages.pop();
+            }
             this.#active = false;
             throw error;
         }
@@ -162,6 +298,7 @@ export class AgentSession {
         const request: LLMRequest = {
             model: this.#model,
             messages: this.#messages,
+            ...(this.#tool_definitions.length === 0 ? {} : { tools: this.#tool_definitions }),
             ...(this.#system_prompt === undefined ? {} : { system_prompt: this.#system_prompt }),
         };
 
@@ -176,6 +313,7 @@ export class AgentSession {
             }
             const response = assembler.finish();
             await this.#emitMany(lifecycle.complete(response));
+            this.#pending_tool_item_ids = lifecycle.takeCompletedToolItemIds();
             const usage = providerUsageToEvent(response.usage ?? stream_usage);
             this.#total_usage = addUsage(this.#total_usage, usage);
             this.#turn_count += 1;

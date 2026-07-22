@@ -34,6 +34,7 @@ export class StreamingLifecycle {
     readonly #assistant: TextState;
     readonly #reasoning: TextState;
     readonly #tools = new Map<string, ToolState>();
+    readonly #completed_tool_item_ids = new Map<string, string>();
     readonly #id_factory: () => string;
 
     constructor(id_factory: () => string) {
@@ -96,9 +97,16 @@ export class StreamingLifecycle {
         }
         for (const state of this.#tools.values()) {
             events.push(this.#toolEvent("item.completed", state, "completed"));
+            this.#completed_tool_item_ids.set(state.call_id, state.id);
         }
         this.#tools.clear();
         return events;
+    }
+
+    takeCompletedToolItemIds(): Map<string, string> {
+        const item_ids = new Map(this.#completed_tool_item_ids);
+        this.#completed_tool_item_ids.clear();
+        return item_ids;
     }
 
     abort(): ThreadEvent[] {

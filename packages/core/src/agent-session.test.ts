@@ -226,6 +226,127 @@ describe("AgentSession", () => {
         await expect(session.runTurn("continue")).rejects.toBeInstanceOf(PendingToolCallsError);
     });
 
+    it("resolves pending tools sequentially with linked output events and messages", async () => {
+        const provider = new ScriptedProvider([
+            { event: { type: "tool_call.started", call_id: "call-1", name: "read_file" } },
+            {
+                event: {
+                    type: "tool_call.delta",
+                    call_id: "call-1",
+                    delta: '{"path":"README.md"}',
+                },
+            },
+            { event: { type: "done", response: response({ finish_reason: "tool_calls" }) } },
+        ]);
+        const journal = new MemoryEventJournal();
+        const session = await createSession(provider, journal);
+        await session.runTurn("read it");
+
+        const resolved = await session.resolvePendingToolCalls(async () => ({
+            content: "# README",
+            is_error: false,
+            outcome: "success",
+        }));
+
+        expect(resolved).toHaveLength(1);
+        expect(session.pendingToolCalls()).toEqual([]);
+        expect(session.messages().at(-1)).toEqual({
+            role: "tool",
+            content: "# README",
+            tool_call_id: "call-1",
+            origin_tool: "read_file",
+            metadata: { outcome: "success", is_error: false },
+        });
+        expect(journal.events.slice(-2)).toMatchObject([
+            {
+                type: "item.started",
+                item: { id: "item-2:output", call_id: "item-2", tool_call_id: "call-1" },
+            },
+            {
+                type: "item.completed",
+                item: {
+                    id: "item-2:output",
+                    call_id: "item-2",
+                    tool_call_id: "call-1",
+                    output: "# README",
+                    status: "completed",
+                },
+            },
+        ]);
+    });
+
+    it("runs a bounded model-tool-model continuation with advertised definitions", async () => {
+        const provider = new QueueProvider([
+            [
+                { type: "tool_call.started", call_id: "call-1", name: "read_file" },
+                { type: "tool_call.delta", call_id: "call-1", delta: '{"path":"README.md"}' },
+                { type: "done", response: response({ finish_reason: "tool_calls" }) },
+            ],
+            [{ type: "done", response: response({ content: "The file is a README." }) }],
+        ]);
+        const definition = {
+            type: "function",
+            function: {
+                name: "read_file",
+                description: "Read a file",
+                parameters: { type: "object" },
+            },
+        };
+        const session = await createSession(provider, new MemoryEventJournal(), {
+            tool_definitions: [definition],
+        });
+
+        const outcome = await session.runWithTools("summarize", async () => ({
+            content: "# README",
+            is_error: false,
+            outcome: "success",
+        }));
+
+        expect(outcome).toMatchObject({
+            type: "final",
+            tool_rounds: 1,
+            result: { response: { content: "The file is a README." } },
+        });
+        expect(provider.requests[0]?.tools).toEqual([definition]);
+        expect(provider.requests[1]?.messages.map((message) => message.role)).toEqual([
+            "user",
+            "assistant",
+            "tool",
+        ]);
+    });
+
+    it("stops bounded continuation on tool errors or exhausted rounds", async () => {
+        const steps = [
+            { event: { type: "tool_call.started" as const, call_id: "call-1", name: "missing" } },
+            { event: { type: "tool_call.delta" as const, call_id: "call-1", delta: "{}" } },
+            {
+                event: {
+                    type: "done" as const,
+                    response: response({ finish_reason: "tool_calls" }),
+                },
+            },
+        ];
+        const error_session = await createSession(new ScriptedProvider(steps));
+        await expect(
+            error_session.runWithTools("try", async () => ({
+                content: "Unknown tool: missing",
+                is_error: true,
+                outcome: "invalid_tool",
+            })),
+        ).resolves.toMatchObject({ type: "tool_error", tool_rounds: 1 });
+
+        const capped_session = await createSession(new ScriptedProvider(steps));
+        await expect(
+            capped_session.runWithTools(
+                "try",
+                async () => {
+                    throw new Error("must not execute");
+                },
+                { max_tool_rounds: 0 },
+            ),
+        ).resolves.toMatchObject({ type: "max_tool_rounds", tool_rounds: 0 });
+    });
+
     it("closes partial items and emits one failed terminal event on protocol errors", async () => {
         const provider = new ScriptedProvider([
             { event: { type: "text.delta", delta: "partial" } },
