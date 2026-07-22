@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { pathToFileURL } from "node:url";
 
 import { loadConfig } from "@ctvodejs/config";
 import { AgentSession, MemoryEventJournal } from "@ctvodejs/core";
@@ -23,19 +23,20 @@ import {
 } from "@ctvodejs/llm";
 import {
     canonicalMcpToolName,
+    createStdioMcpTransport,
     MCP_PROTOCOL_VERSION,
     McpClient,
     mcpToolToDefinition,
     TranscriptMcpTransport,
 } from "@ctvodejs/mcp";
-import { DefaultCommandPolicy, type CommandPolicy } from "@ctvodejs/safety";
-import { discoverSkills } from "@ctvodejs/skills";
+import { type CommandPolicy, DefaultCommandPolicy } from "@ctvodejs/safety";
 import {
     listSessions,
     readSessionManifest,
     SessionEventStore,
     type SessionManifest,
 } from "@ctvodejs/session-store";
+import { discoverSkills } from "@ctvodejs/skills";
 import {
     createApplyPatchTool,
     createCommandTool,
@@ -56,6 +57,7 @@ Usage:
   ctvodejs config-check [path]
   ctvodejs llm-demo
   ctvodejs mcp-demo
+  ctvodejs mcp-stdio-demo
   ctvodejs provider-check <anthropic|openai|openrouter>
   ctvodejs skills-list [root]
   ctvodejs exec-policy <program> [args...]
@@ -75,6 +77,7 @@ Commands:
   config-check  Validate layered configuration without displaying secrets.
   llm-demo  Exercise provider-neutral streaming without external credentials.
   mcp-demo  Exercise MCP initialization, tool discovery, and a tool call offline.
+  mcp-stdio-demo  Run the same MCP lifecycle across a policy-gated child process.
   provider-check  Validate provider credentials locally without making a request.
   skills-list  Discover and validate skill metadata without loading instructions.
   exec-policy  Inspect a command policy decision without executing the command.
@@ -187,6 +190,42 @@ async function runOfflineMcpDemo(): Promise<McpDemoResult> {
             content: firstContent.text,
             server_name: client.serverName(),
             tool_name: definition.function.name,
+        };
+    } finally {
+        await client.close();
+    }
+}
+
+async function runStdioMcpDemo(): Promise<McpDemoResult> {
+    const fixture_path = fileURLToPath(
+        new URL("../../../packages/mcp/fixtures/stdio-server.mjs", import.meta.url),
+    );
+    const transport = await createStdioMcpTransport(
+        {
+            program: process.execPath,
+            args: [fixture_path, "normal"],
+            cwd: ".",
+        },
+        {
+            workspace_root: process.cwd(),
+            allowed_programs: [process.execPath],
+        },
+    );
+    const client = new McpClient({ server_name: "stdio-fixture", transport });
+    try {
+        await client.initialize();
+        const tools = await client.listTools();
+        const echo_tool = tools.find((tool) => tool.name === "echo");
+        if (echo_tool === undefined) throw new Error("MCP stdio demo did not discover echo");
+        const result = await client.callTool(echo_tool.name, { message: "hello over stdio" });
+        const first_content = result.content[0];
+        if (result.is_error || first_content?.type !== "text") {
+            throw new Error("MCP stdio demo received an unexpected tool result");
+        }
+        return {
+            content: String(first_content.text ?? ""),
+            server_name: client.serverName(),
+            tool_name: canonicalMcpToolName(client.serverName(), echo_tool.name),
         };
     } finally {
         await client.close();
@@ -1029,6 +1068,7 @@ export interface CliDependencies {
     runAgentPatchDemo?: () => Promise<AgentDemoResult>;
     runAgentSearchDemo?: (query: string) => Promise<AgentDemoResult>;
     runMcpDemo?: () => Promise<McpDemoResult>;
+    runMcpStdioDemo?: () => Promise<McpDemoResult>;
 }
 
 const defaultDependencies: CliDependencies = {
@@ -1046,6 +1086,7 @@ const defaultDependencies: CliDependencies = {
     runAgentPatchDemo: runOfflinePatchDemo,
     runAgentSearchDemo: runOfflineSearchDemo,
     runMcpDemo: runOfflineMcpDemo,
+    runMcpStdioDemo: runStdioMcpDemo,
 };
 
 export async function runCli(
@@ -1118,6 +1159,16 @@ export async function runCli(
         if (positionals[0] === "mcp-demo" && positionals.length === 1) {
             try {
                 const result = await (dependencies.runMcpDemo ?? runOfflineMcpDemo)();
+                io.stdout(JSON.stringify(result));
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
+        if (positionals[0] === "mcp-stdio-demo" && positionals.length === 1) {
+            try {
+                const result = await (dependencies.runMcpStdioDemo ?? runStdioMcpDemo)();
                 io.stdout(JSON.stringify(result));
                 return 0;
             } catch (error) {
