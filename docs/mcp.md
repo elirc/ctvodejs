@@ -1,7 +1,8 @@
 # Model Context Protocol client
 
-`@ctvodejs/mcp` owns VTCode's MCP client and its first production transport.
-It targets the stable MCP `2025-11-25` lifecycle, tools, and stdio contracts.
+`@ctvodejs/mcp` owns VTCode's MCP client and its production transports.
+It targets the stable MCP `2025-11-25` lifecycle, tools, stdio, and Streamable
+HTTP contracts.
 
 The protocol references are the official
 [lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle),
@@ -25,7 +26,8 @@ IDs, and exact response-ID validation.
 
 `McpTransport` remains injectable. `TranscriptMcpTransport` verifies request
 order entirely in memory, while `StdioMcpTransport` connects the same client to
-an allowlisted local subprocess.
+an allowlisted local subprocess and `StreamableHttpMcpTransport` connects it to
+a policy-checked HTTP endpoint.
 
 ## Stdio authority and framing
 
@@ -74,6 +76,47 @@ have hard ceilings. Cancellation removes the pending request before sending a
 best-effort `notifications/cancelled`; late responses to retired IDs are
 ignored. Close rejects pending requests, closes stdin, waits for graceful exit,
 then terminates the process tree if necessary.
+
+## Streamable HTTP trust layers
+
+`createStreamableHttpMcpTransport` validates authority before calling `fetch`.
+HTTPS is required by default. Plain HTTP is available only with the explicit
+`allow_loopback_http` development option and only for `localhost`, `127.0.0.0/8`,
+or `::1`. Endpoint credentials and fragments are rejected. Redirect following
+is disabled: a redirect is a new authority decision, so callers must validate
+and configure its target explicitly.
+
+Caller headers pass through the platform's name/value validation. Transport
+headers such as `Content-Type`, `MCP-Session-Id`, `MCP-Protocol-Version`, and
+`Last-Event-ID` are reserved. Literal authorization and `bearer_token` cannot
+both be configured. Errors report an operation and status, never endpoint query
+values, header values, bearer tokens, or session IDs.
+
+Each JSON-RPC message uses a new POST with both supported response media types
+in `Accept`. Notifications require an empty HTTP 202 response. Requests accept
+only bounded UTF-8 `application/json` or `text/event-stream`. The SSE decoder is
+incremental across arbitrary byte boundaries and caps stream bytes, event
+bytes, event count, retry delay, reconnect count, and notification-handler
+time. It supports id-only priming events and resumes a disconnected stream with
+GET plus `Last-Event-ID`; a disconnect is never reported as caller cancellation.
+
+An initialization response may establish a visible-ASCII `MCP-Session-Id`.
+Later requests carry that opaque ID and the negotiated protocol version. Close
+aborts in-flight work and attempts DELETE; HTTP 405 means the server does not
+offer client-driven deletion and is accepted. HTTP 404 on a session-bearing
+request becomes a typed `session_expired` failure so a higher-level owner can
+create a fresh client and initialize again.
+
+```ts
+const transport = createStreamableHttpMcpTransport("https://tools.example.com/mcp", {
+    bearer_token: process.env.MCP_TOKEN,
+    headers: { "X-Tenant": "engineering" },
+});
+```
+
+This slice intentionally does not yet accept HTTP providers through TOML. That
+manager/config integration is a separate authority change and should reuse this
+transport rather than duplicating its policy or parser.
 
 ## Configured provider lifecycle
 
@@ -131,6 +174,7 @@ Approval is not cached. Advertising a remote tool never implies authorization.
 ```powershell
 pnpm --filter ctvodejs start -- mcp-demo
 pnpm --filter ctvodejs start -- mcp-stdio-demo
+pnpm --filter ctvodejs start -- mcp-http-demo
 pnpm --filter ctvodejs start -- mcp-server-check local-tools ./vtcode.toml
 pnpm --filter ctvodejs start -- agent-mcp-demo
 pnpm --filter ctvodejs start -- agent-mcp-config-demo
@@ -150,6 +194,8 @@ the in-memory transcript through model tool
 selection, explicit approval, linked tool output, and a second model request.
 `agent-mcp-config-demo` proves that same continuation through validated config,
 a real stdio child process, and automatic session-scoped teardown.
+`mcp-http-demo` starts a loopback-only HTTP fixture, exercises JSON and SSE
+responses, propagates the negotiated session, and verifies DELETE cleanup.
 
 ## Junior SWE review exercise
 
@@ -170,6 +216,10 @@ transcript test. Ask these questions at each boundary:
 - Do permission events persist before remote authority is exercised?
 - Can a partial provider catalog become visible to the model?
 - Does cleanup run in the reverse order of the ownership tree?
+- Which layer owns URL/header policy, HTTP status/media type, byte framing, and
+  JSON-RPC identity?
+- Why must a redirect target pass a new authority check instead of inheriting
+  trust from the original endpoint?
 
-HTTP transport, OAuth, resources, prompts, client features, connection pooling,
-and cache invalidation remain later slices.
+HTTP config/manager integration, OAuth, resources, prompts, client features,
+connection pooling, and cache invalidation remain later slices.
