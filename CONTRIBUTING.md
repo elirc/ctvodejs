@@ -31,3 +31,15 @@ directives such as “change this.”
 - `pnpm check` passes locally.
 - The PR explains what changed, why, impact, and verification.
 - Follow-up work is captured in issues instead of hidden in review comments.
+
+## Two Node versions in CI
+
+The workflow contains two independent version choices:
+
+- The major after `uses:`, such as `actions/setup-node@v7`, selects the action implementation. That
+  action has its own embedded Node runtime and runner requirements.
+- The `node-version: 22` input selects the Node runtime used by this repository's `pnpm` commands.
+
+Updating an action to remove a runtime-deprecation warning should not silently change the
+application's tested Node version. In a dependency-update PR, link the upstream action release and
+state which of these two versions changed.
