@@ -145,6 +145,46 @@ describe("runCli", () => {
         ]);
     });
 
+    it("checks one configured MCP server through injected boundaries", async () => {
+        const capture = captureIo();
+        const loaded = {
+            config: {
+                mcp: {
+                    enabled: true,
+                    providers: [],
+                    requirements: { allowed_stdio_commands: [] },
+                    max_concurrent_connections: 1,
+                    request_timeout_seconds: 1,
+                },
+            },
+            layers: [],
+            origins: new Map(),
+        };
+        const loadConfig = vi.fn().mockResolvedValue(loaded);
+        const runMcpServerCheck = vi.fn().mockResolvedValue({
+            provider_name: "fixture",
+            tool_count: 2,
+            tools: ["echo", "environment"],
+        });
+
+        expect(
+            await runCli(["mcp-server-check", "fixture", "custom.toml"], capture.io, {
+                loadConfig,
+                runMcpServerCheck,
+            }),
+        ).toBe(0);
+        expect(loadConfig).toHaveBeenCalledWith({ workspaceConfigPath: "custom.toml" });
+        expect(runMcpServerCheck).toHaveBeenCalledWith(
+            "fixture",
+            loaded.config.mcp,
+            process.cwd(),
+            process.env,
+        );
+        expect(capture.stdout.map((line) => JSON.parse(line))).toEqual([
+            { provider_name: "fixture", tool_count: 2, tools: ["echo", "environment"] },
+        ]);
+    });
+
     it("checks provider configuration without printing the API key", async () => {
         const capture = captureIo();
         const apiKey = "secret-test-key";

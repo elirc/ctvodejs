@@ -4,6 +4,20 @@ const safeCounterSchema = z.number().int().nonnegative().safe();
 const positiveCounterSchema = safeCounterSchema.refine((value) => value > 0, {
     message: "must be greater than zero",
 });
+const boundedTextSchema = z
+    .string()
+    .min(1)
+    .max(32_768)
+    .refine((value) => !value.includes("\0"), { message: "must not contain NUL bytes" });
+const environmentNameSchema = z
+    .string()
+    .min(1)
+    .max(256)
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be a portable environment variable name");
+const environmentValueSchema = z
+    .string()
+    .max(1_048_576)
+    .refine((value) => !value.includes("\0"), { message: "must not contain NUL bytes" });
 
 export const harnessConfigSchema = z
     .object({
@@ -47,6 +61,56 @@ export const dynamicContextConfigSchema = z
     })
     .loose();
 
+export const mcpStdioProviderConfigSchema = z
+    .object({
+        name: boundedTextSchema.max(128),
+        command: boundedTextSchema,
+        args: z
+            .array(
+                z
+                    .string()
+                    .max(32_768)
+                    .refine((value) => !value.includes("\0")),
+            )
+            .max(256)
+            .default([]),
+        working_directory: boundedTextSchema.optional(),
+        env: z.record(environmentNameSchema, environmentValueSchema).default({}),
+        inherit_env: z.array(environmentNameSchema).max(256).default([]),
+        enabled: z.boolean().default(true),
+        max_concurrent_requests: positiveCounterSchema.max(1_024).default(64),
+        startup_timeout_ms: positiveCounterSchema.max(30_000).optional(),
+    })
+    .loose();
+
+export const mcpClientConfigSchema = z
+    .object({
+        enabled: z.boolean(),
+        providers: z.array(mcpStdioProviderConfigSchema).max(64),
+        requirements: z
+            .object({
+                allowed_stdio_commands: z.array(boundedTextSchema).max(64),
+            })
+            .loose(),
+        max_concurrent_connections: positiveCounterSchema.max(32),
+        request_timeout_seconds: positiveCounterSchema.max(300),
+        startup_timeout_seconds: positiveCounterSchema.max(30).optional(),
+    })
+    .loose()
+    .superRefine((config, context) => {
+        const names = new Set<string>();
+        for (const [provider_index, provider] of config.providers.entries()) {
+            if (names.has(provider.name)) {
+                context.addIssue({
+                    code: "custom",
+                    message: `duplicate MCP provider name: ${provider.name}`,
+                    path: ["providers", provider_index, "name"],
+                });
+            }
+            names.add(provider.name);
+        }
+    });
+
 export const vtcodeConfigSchema = z
     .object({
         agent: z
@@ -66,12 +130,15 @@ export const vtcodeConfigSchema = z
                 dynamic: dynamicContextConfigSchema,
             })
             .loose(),
+        mcp: mcpClientConfigSchema,
     })
     .loose();
 
 export type HarnessConfig = z.infer<typeof harnessConfigSchema>;
 export type FullAutoConfig = z.infer<typeof fullAutoConfigSchema>;
 export type DynamicContextConfig = z.infer<typeof dynamicContextConfigSchema>;
+export type McpStdioProviderConfig = z.infer<typeof mcpStdioProviderConfigSchema>;
+export type McpClientConfig = z.infer<typeof mcpClientConfigSchema>;
 export type VTCodeConfig = z.infer<typeof vtcodeConfigSchema>;
 
 export const DEFAULT_CONFIG: VTCodeConfig = {
@@ -112,5 +179,14 @@ export const DEFAULT_CONFIG: VTCodeConfig = {
             spool_max_age_secs: 3_600,
             max_spooled_files: 100,
         },
+    },
+    mcp: {
+        enabled: false,
+        providers: [],
+        requirements: {
+            allowed_stdio_commands: [],
+        },
+        max_concurrent_connections: 4,
+        request_timeout_seconds: 30,
     },
 };
