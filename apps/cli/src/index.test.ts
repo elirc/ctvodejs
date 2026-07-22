@@ -1,3 +1,7 @@
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 
 import { runCli } from "./index.js";
@@ -96,6 +100,30 @@ describe("runCli", () => {
         ).toBe(0);
         expect(capture.stdout).toEqual(["anthropic provider configuration is valid."]);
         expect(JSON.stringify(capture)).not.toContain(apiKey);
+    });
+
+    it("lists skill metadata without printing instruction bodies", async () => {
+        const capture = captureIo();
+        const skillsRoot = await mkdtemp(path.join(tmpdir(), "ctvodejs-cli-skills-"));
+        const skillPath = path.join(skillsRoot, "review-code");
+        await mkdir(skillPath);
+        await writeFile(
+            path.join(skillPath, "SKILL.md"),
+            "---\nname: review-code\ndescription: Review code changes.\n---\nSECRET INSTRUCTIONS",
+        );
+
+        expect(await runCli(["skills-list", skillsRoot], capture.io)).toBe(0);
+        expect(capture.stderr).toEqual([]);
+        expect(capture.stdout.map((line) => JSON.parse(line))).toEqual([
+            {
+                name: "review-code",
+                description: "Review code changes.",
+                scope: "repo",
+                path: skillPath,
+            },
+        ]);
+        expect(JSON.stringify(capture)).not.toContain("SECRET INSTRUCTIONS");
+        await rm(skillsRoot, { force: true, recursive: true });
     });
 
     it("inspects command policy without executing the command", async () => {

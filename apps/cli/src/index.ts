@@ -21,6 +21,7 @@ import {
     textMessage,
 } from "@ctvodejs/llm";
 import { DefaultCommandPolicy, type CommandPolicy } from "@ctvodejs/safety";
+import { discoverSkills } from "@ctvodejs/skills";
 import {
     listSessions,
     readSessionManifest,
@@ -44,6 +45,7 @@ Usage:
   ctvodejs config-check [path]
   ctvodejs llm-demo
   ctvodejs provider-check <anthropic|openai|openrouter>
+  ctvodejs skills-list [root]
   ctvodejs exec-policy <program> [args...]
   ctvodejs session-list [workspace]
   ctvodejs session-inspect <session-id> [workspace]
@@ -59,6 +61,7 @@ Commands:
   config-check  Validate layered configuration without displaying secrets.
   llm-demo  Exercise provider-neutral streaming without external credentials.
   provider-check  Validate provider credentials locally without making a request.
+  skills-list  Discover and validate skill metadata without loading instructions.
   exec-policy  Inspect a command policy decision without executing the command.
   session-list  List persisted sessions without modifying them.
   session-inspect  Print one persisted session manifest without modifying it.
@@ -769,6 +772,26 @@ export async function runCli(
             });
             io.stdout(`${providerName} provider configuration is valid.`);
             return 0;
+        }
+        if (positionals[0] === "skills-list" && positionals.length <= 2) {
+            const skillsRoot = positionals[1] ?? path.join(process.cwd(), ".agents", "skills");
+            const result = await discoverSkills([
+                { path: skillsRoot, scope: "repo", precedence: 30 },
+            ]);
+            for (const skill of result.skills) {
+                io.stdout(
+                    JSON.stringify({
+                        name: skill.manifest.name,
+                        description: skill.manifest.description,
+                        scope: skill.scope,
+                        path: skill.skill_path,
+                    }),
+                );
+            }
+            for (const entry of result.diagnostics) {
+                io.stderr(`${entry.path}: ${entry.message}`);
+            }
+            return result.diagnostics.some((entry) => entry.code !== "duplicate_name") ? 1 : 0;
         }
         if (positionals[0] === "exec-policy" && positionals.length >= 2) {
             const program = positionals[1];
