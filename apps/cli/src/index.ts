@@ -44,7 +44,7 @@ import {
     createCommandTool,
     createMcpToolRegistry,
     createReadOnlyToolRegistry,
-    createReadSkillTool,
+    createSkillToolSet,
     createWriteFileTool,
     ToolRegistry,
 } from "@ctvodejs/tools";
@@ -92,7 +92,7 @@ Commands:
   session-inspect  Print one persisted session manifest without modifying it.
   agent-demo  Run one offline scripted agent turn and persist its lifecycle.
   agent-tools-demo  Run an offline, workspace-contained read-tool continuation.
-  agent-skill-demo  Exercise metadata advertisement and explicit skill activation offline.
+  agent-skill-demo  Exercise explicit skill activation and bounded resource disclosure offline.
   agent-mcp-demo  Exercise approval-gated MCP tool continuation offline.
   agent-mcp-config-demo  Exercise a configured MCP subprocess through an agent turn.
   agent-command-demo  Exercise approval-gated command flow with a dry-run executor.
@@ -684,9 +684,10 @@ async function runOfflineSkillDemo(): Promise<AgentDemoResult> {
     const skillsRoot = path.join(fixtureRoot, ".agents", "skills");
     const skillPath = path.join(skillsRoot, "review-code");
     const instructions = "Inspect the diff, prioritize correctness, and cite file evidence.";
+    const checklist = "Check correctness before style.";
     const session_id = `skill-demo-${randomUUID()}`;
     try {
-        await mkdir(skillPath, { recursive: true });
+        await mkdir(path.join(skillPath, "references"), { recursive: true });
         await writeFile(
             path.join(skillPath, "SKILL.md"),
             [
@@ -697,13 +698,15 @@ async function runOfflineSkillDemo(): Promise<AgentDemoResult> {
                 instructions,
             ].join("\n"),
         );
+        await writeFile(path.join(skillPath, "references", "checklist.md"), checklist);
         const discovery = await discoverSkills([
             { path: skillsRoot, scope: "repo", precedence: 30 },
         ]);
         if (discovery.skills.length !== 1 || discovery.diagnostics.length !== 0) {
             throw new Error("skill demo discovery did not produce one valid skill");
         }
-        const registry = new ToolRegistry().register(createReadSkillTool(discovery.skills));
+        const registry = new ToolRegistry();
+        for (const tool of createSkillToolSet(discovery.skills)) registry.register(tool);
         const requests: LLMRequest[] = [];
         const provider = queuedProvider(
             [
@@ -736,8 +739,63 @@ async function runOfflineSkillDemo(): Promise<AgentDemoResult> {
                 new ScriptedProvider([
                     {
                         event: {
+                            type: "tool_call.started",
+                            call_id: "call-skill-resources",
+                            name: "list_skill_resources",
+                        },
+                    },
+                    {
+                        event: {
+                            type: "tool_call.delta",
+                            call_id: "call-skill-resources",
+                            delta: JSON.stringify({ name: "review-code" }),
+                        },
+                    },
+                    {
+                        event: {
+                            type: "done",
+                            response: {
+                                model: "scripted-skill-demo",
+                                finish_reason: "tool_calls",
+                                tool_references: [],
+                            },
+                        },
+                    },
+                ]),
+                new ScriptedProvider([
+                    {
+                        event: {
+                            type: "tool_call.started",
+                            call_id: "call-skill-reference",
+                            name: "read_skill_resource",
+                        },
+                    },
+                    {
+                        event: {
+                            type: "tool_call.delta",
+                            call_id: "call-skill-reference",
+                            delta: JSON.stringify({
+                                name: "review-code",
+                                resource_path: "references/checklist.md",
+                            }),
+                        },
+                    },
+                    {
+                        event: {
+                            type: "done",
+                            response: {
+                                model: "scripted-skill-demo",
+                                finish_reason: "tool_calls",
+                                tool_references: [],
+                            },
+                        },
+                    },
+                ]),
+                new ScriptedProvider([
+                    {
+                        event: {
                             type: "text.delta",
-                            delta: "Activated review-code through explicit read_skill continuation.",
+                            delta: "Activated review-code and read its bounded checklist resource.",
                         },
                     },
                     {
@@ -772,21 +830,29 @@ async function runOfflineSkillDemo(): Promise<AgentDemoResult> {
                     signal: options.signal,
                     emit: options.emit,
                 }),
-            { max_tool_rounds: 1 },
+            { max_tool_rounds: 3 },
         );
         if (outcome.type !== "final") {
             throw new Error(`skill demo stopped with outcome: ${outcome.type}`);
         }
         const firstRequest = requests[0];
         const secondRequest = requests[1];
+        const thirdRequest = requests[2];
+        const fourthRequest = requests[3];
+        const listedResources = thirdRequest?.messages.at(-1)?.content;
         if (
             firstRequest?.system_prompt?.includes("review-code") !== true ||
             firstRequest.system_prompt.includes(instructions) ||
+            firstRequest.system_prompt.includes(checklist) ||
             secondRequest?.messages.some(
                 (message) => message.role === "tool" && message.content === instructions,
-            ) !== true
+            ) !== true ||
+            typeof listedResources !== "string" ||
+            !listedResources.includes("references/checklist.md") ||
+            listedResources.includes(checklist) ||
+            fourthRequest?.messages.at(-1)?.content !== checklist
         ) {
-            throw new Error("skill demo violated the advertise-then-activate boundary");
+            throw new Error("skill demo violated progressive resource disclosure");
         }
         await session.complete({ result: outcome.result.response.content });
         return { content: outcome.result.response.content ?? "", session_id };

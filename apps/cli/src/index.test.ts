@@ -380,12 +380,12 @@ describe("runCli", () => {
         expect(capture.stdout).toEqual(["skill activated", "Session: skill-demo-1"]);
     });
 
-    it("runs and verifies the real advertise-then-activate skill workflow", async () => {
+    it("runs and verifies progressive skill resource disclosure", async () => {
         const capture = captureIo();
 
         expect(await runCli(["agent-skill-demo"], capture.io, { loadConfig: vi.fn() })).toBe(0);
         expect(capture.stderr).toEqual([]);
-        expect(capture.stdout[0]).toContain("explicit read_skill continuation");
+        expect(capture.stdout[0]).toContain("bounded checklist resource");
         expect(capture.stdout[1]).toMatch(/^Session: skill-demo-/);
     });
 
