@@ -17,6 +17,7 @@ pnpm --filter ctvodejs start -- event-demo
 pnpm --filter ctvodejs start -- config-check ./vtcode.toml
 pnpm --filter ctvodejs start -- llm-demo
 pnpm --filter ctvodejs start -- provider-check openai
+pnpm --filter ctvodejs start -- exec-policy git status
 ```
 
 The demo command emits JSON lifecycle events using the same wire names as
@@ -28,6 +29,8 @@ VTCode's authoritative `ThreadEvent` contract.
 - `packages/exec-events` owns the shared runtime event contract.
 - `packages/config` owns layered configuration loading and runtime validation.
 - `packages/llm` owns provider-neutral requests, streams, responses, and errors.
+- `packages/safety` owns policy decisions and canonical workspace containment.
+- `packages/exec` owns cancellable, policy-gated process execution.
 - `docs/adr` records decisions that should survive individual pull requests.
 - `docs/migration-roadmap.md` maps Rust crates to planned TypeScript packages.
 - `CONTRIBUTING.md` explains the issue-to-PR workflow used by this project.

@@ -12,6 +12,7 @@ import {
     ScriptedProvider,
     textMessage,
 } from "@ctvodejs/llm";
+import { DefaultCommandPolicy, type CommandPolicy } from "@ctvodejs/safety";
 
 const version = "0.1.0";
 const helpText = `ctvodejs ${version}
@@ -23,12 +24,14 @@ Usage:
   ctvodejs config-check [path]
   ctvodejs llm-demo
   ctvodejs provider-check <openai|openrouter>
+  ctvodejs exec-policy <program> [args...]
 
 Commands:
   event-demo  Emit a minimal thread lifecycle as newline-delimited JSON.
   config-check  Validate layered configuration without displaying secrets.
   llm-demo  Exercise provider-neutral streaming without external credentials.
   provider-check  Validate provider credentials locally without making a request.
+  exec-policy  Inspect a command policy decision without executing the command.
 `;
 
 export interface CliIo {
@@ -44,9 +47,14 @@ const processIo: CliIo = {
 export interface CliDependencies {
     loadConfig: typeof loadConfig;
     environment?: NodeJS.ProcessEnv;
+    commandPolicy?: CommandPolicy;
 }
 
-const defaultDependencies: CliDependencies = { loadConfig, environment: process.env };
+const defaultDependencies: CliDependencies = {
+    loadConfig,
+    environment: process.env,
+    commandPolicy: new DefaultCommandPolicy(),
+};
 
 export async function runCli(
     argv: string[],
@@ -137,6 +145,20 @@ export async function runCli(
                 messages: [textMessage("user", "configuration check")],
             });
             io.stdout(`${providerName} provider configuration is valid.`);
+            return 0;
+        }
+        if (positionals[0] === "exec-policy" && positionals.length >= 2) {
+            const program = positionals[1];
+            if (program === undefined) {
+                io.stderr("exec-policy requires a program.");
+                return 2;
+            }
+            const decision = (dependencies.commandPolicy ?? new DefaultCommandPolicy()).evaluate({
+                program,
+                args: positionals.slice(2),
+                cwd: process.cwd(),
+            });
+            io.stdout(JSON.stringify(decision));
             return 0;
         }
         io.stderr(`Unknown command: ${positionals.join(" ")}`);

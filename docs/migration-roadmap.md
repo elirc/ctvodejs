@@ -8,7 +8,7 @@ Each row should become one or more issues with a runnable vertical outcome.
 | 1 | `vtcode-exec-events` | `@ctvodejs/exec-events` | Complete runtime event wire contract | Complete |
 | 2 | `vtcode-config` | `@ctvodejs/config` | Layered loader and core runtime schema | In progress |
 | 3 | `vtcode-llm` | `@ctvodejs/llm` | Neutral contract plus OpenAI/OpenRouter; more adapters planned | In progress |
-| 4 | `vtcode-safety` + bash runner | `@ctvodejs/safety`, `@ctvodejs/exec` | Safe local command execution | Planned |
+| 4 | `vtcode-safety` + bash runner | `@ctvodejs/safety`, `@ctvodejs/exec` | Policy-gated local execution; OS sandboxing remains planned | In progress |
 | 5 | `vtcode-session-store` | `@ctvodejs/session-store` | Append-only event persistence | Planned |
 | 6 | `vtcode-mcp`, skills, indexer | matching packages | Tool and context ecosystem | Planned |
 | 7 | `vtcode-core` | `@ctvodejs/core` | Agent loop and orchestration | Planned |

@@ -83,4 +83,28 @@ describe("runCli", () => {
         expect(capture.stdout).toEqual(["openai provider configuration is valid."]);
         expect(JSON.stringify(capture)).not.toContain(apiKey);
     });
+
+    it("inspects command policy without executing the command", async () => {
+        const capture = captureIo();
+        const evaluate = vi.fn().mockReturnValue({
+            outcome: "needs_approval",
+            reason: "review this command",
+            risk: "unknown",
+        });
+
+        expect(
+            await runCli(["exec-policy", "custom-tool", "run"], capture.io, {
+                loadConfig: vi.fn(),
+                commandPolicy: { evaluate },
+            }),
+        ).toBe(0);
+        expect(evaluate).toHaveBeenCalledWith({
+            program: "custom-tool",
+            args: ["run"],
+            cwd: process.cwd(),
+        });
+        expect(capture.stdout.map((line) => JSON.parse(line))).toEqual([
+            { outcome: "needs_approval", reason: "review this command", risk: "unknown" },
+        ]);
+    });
 });
