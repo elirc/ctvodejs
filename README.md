@@ -23,6 +23,7 @@ pnpm --filter ctvodejs start -- session-list
 pnpm --filter ctvodejs start -- session-inspect <session-id>
 pnpm --filter ctvodejs start -- agent-demo "hello"
 pnpm --filter ctvodejs start -- agent-tools-demo README.md
+pnpm --filter ctvodejs start -- agent-skill-demo
 pnpm --filter ctvodejs start -- agent-command-demo deny custom-tool run
 pnpm --filter ctvodejs start -- agent-command-demo allow custom-tool run
 pnpm --filter ctvodejs start -- agent-write-demo create
@@ -41,7 +42,7 @@ VTCode's authoritative `ThreadEvent` contract.
 - `packages/exec-events` owns the shared runtime event contract.
 - `packages/config` owns layered configuration loading and runtime validation.
 - `packages/llm` owns provider-neutral requests, streams, responses, and errors.
-- `packages/skills` discovers and validates local Agent Skills with explicit activation.
+- `packages/skills` discovers, safely advertises, and explicitly activates local Agent Skills.
 - `packages/safety` owns policy decisions and canonical workspace containment.
 - `packages/exec` owns cancellable, policy-gated process execution.
 - `packages/session-store` owns append-only session events and rebuildable indexes.

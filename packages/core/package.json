@@ -19,6 +19,7 @@
     "dependencies": {
         "@ctvodejs/exec-events": "workspace:*",
         "@ctvodejs/llm": "workspace:*",
-        "@ctvodejs/session-store": "workspace:*"
+        "@ctvodejs/session-store": "workspace:*",
+        "@ctvodejs/skills": "workspace:*"
     }
 }

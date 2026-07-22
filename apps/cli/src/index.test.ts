@@ -214,6 +214,32 @@ describe("runCli", () => {
         ]);
     });
 
+    it("runs explicit skill activation through an injected boundary", async () => {
+        const capture = captureIo();
+        const runAgentSkillDemo = vi.fn().mockResolvedValue({
+            content: "skill activated",
+            session_id: "skill-demo-1",
+        });
+
+        expect(
+            await runCli(["agent-skill-demo"], capture.io, {
+                loadConfig: vi.fn(),
+                runAgentSkillDemo,
+            }),
+        ).toBe(0);
+        expect(runAgentSkillDemo).toHaveBeenCalledOnce();
+        expect(capture.stdout).toEqual(["skill activated", "Session: skill-demo-1"]);
+    });
+
+    it("runs and verifies the real advertise-then-activate skill workflow", async () => {
+        const capture = captureIo();
+
+        expect(await runCli(["agent-skill-demo"], capture.io, { loadConfig: vi.fn() })).toBe(0);
+        expect(capture.stderr).toEqual([]);
+        expect(capture.stdout[0]).toContain("explicit read_skill continuation");
+        expect(capture.stdout[1]).toMatch(/^Session: skill-demo-/);
+    });
+
     it("runs the approval command demo through an injected dry-run boundary", async () => {
         const capture = captureIo();
         const runAgentCommandDemo = vi.fn().mockResolvedValue({

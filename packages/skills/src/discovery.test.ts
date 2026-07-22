@@ -124,4 +124,17 @@ describe("skill discovery and activation boundary", () => {
 
         await expect(loadSkill(discovered)).rejects.toThrow("regular directory");
     });
+
+    it("honors cancellation before loading an instruction body", async () => {
+        const skillsRoot = await temporaryDirectory("ctvodejs-skills-");
+        await writeSkill(skillsRoot, "cancelled", "Cancelled skill", "SECRET SKILL BODY");
+        const result = await discoverSkills([root(skillsRoot, "repo", 30)]);
+        const discovered = result.skills[0] as (typeof result.skills)[number];
+        const controller = new AbortController();
+        controller.abort();
+
+        await expect(loadSkill(discovered, { signal: controller.signal })).rejects.toMatchObject({
+            name: "AbortError",
+        });
+    });
 });

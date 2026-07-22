@@ -71,6 +71,9 @@ importers:
       '@ctvodejs/session-store':
         specifier: workspace:*
         version: link:../session-store
+      '@ctvodejs/skills':
+        specifier: workspace:*
+        version: link:../skills
 
   packages/exec:
     dependencies:
@@ -117,6 +120,9 @@ importers:
       '@ctvodejs/safety':
         specifier: workspace:*
         version: link:../safety
+      '@ctvodejs/skills':
+        specifier: workspace:*
+        version: link:../skills
 
 packages:
 
