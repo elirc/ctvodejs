@@ -2,6 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -24,6 +25,7 @@ import {
 import {
     canonicalMcpToolName,
     createStdioMcpTransport,
+    createStreamableHttpMcpTransport,
     MCP_PROTOCOL_VERSION,
     McpClient,
     McpConnectionManager,
@@ -59,6 +61,7 @@ Usage:
   ctvodejs llm-demo
   ctvodejs mcp-demo
   ctvodejs mcp-stdio-demo
+  ctvodejs mcp-http-demo
   ctvodejs mcp-server-check <name> [config]
   ctvodejs provider-check <anthropic|openai|openrouter>
   ctvodejs skills-list [root]
@@ -81,6 +84,7 @@ Commands:
   llm-demo  Exercise provider-neutral streaming without external credentials.
   mcp-demo  Exercise MCP initialization, tool discovery, and a tool call offline.
   mcp-stdio-demo  Run the same MCP lifecycle across a policy-gated child process.
+  mcp-http-demo  Run the MCP lifecycle across a local Streamable HTTP fixture.
   mcp-server-check  Explicitly connect, inspect, and close one configured MCP provider.
   provider-check  Validate provider credentials locally without making a request.
   skills-list  Discover and validate skill metadata without loading instructions.
@@ -241,6 +245,116 @@ async function runStdioMcpDemo(): Promise<McpDemoResult> {
     } finally {
         await client.close();
     }
+}
+
+async function runStreamableHttpMcpDemo(): Promise<McpDemoResult> {
+    let delete_received = false;
+    const server = createServer((request, response) => {
+        const chunks: Buffer[] = [];
+        request.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+        request.on("end", () => {
+            if (request.method === "DELETE") {
+                delete_received = true;
+                response.writeHead(200);
+                response.end();
+                return;
+            }
+            try {
+                const message = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+                    id?: number;
+                    method?: string;
+                    params?: { arguments?: { message?: string } };
+                };
+                if (message.method === "notifications/initialized") {
+                    response.writeHead(202);
+                    response.end();
+                    return;
+                }
+                const result =
+                    message.method === "initialize"
+                        ? {
+                              protocolVersion: MCP_PROTOCOL_VERSION,
+                              capabilities: { tools: {} },
+                              serverInfo: { name: "http-fixture", version: "1.0.0" },
+                          }
+                        : message.method === "tools/list"
+                          ? {
+                                tools: [
+                                    {
+                                        name: "echo",
+                                        description: "Echo one message over Streamable HTTP.",
+                                        inputSchema: {
+                                            type: "object",
+                                            properties: { message: { type: "string" } },
+                                            required: ["message"],
+                                        },
+                                    },
+                                ],
+                            }
+                          : {
+                                content: [
+                                    {
+                                        type: "text",
+                                        text: String(message.params?.arguments?.message ?? ""),
+                                    },
+                                ],
+                            };
+                const envelope = JSON.stringify({ jsonrpc: "2.0", id: message.id, result });
+                if (message.method === "tools/list") {
+                    response.writeHead(200, { "content-type": "text/event-stream" });
+                    response.end(`id: demo-tools\ndata: ${envelope}\n\n`);
+                    return;
+                }
+                response.writeHead(200, {
+                    "content-type": "application/json",
+                    ...(message.method === "initialize"
+                        ? { "mcp-session-id": "demo-session" }
+                        : {}),
+                });
+                response.end(envelope);
+            } catch {
+                response.writeHead(400);
+                response.end();
+            }
+        });
+    });
+    await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", () => resolve());
+    });
+    const address = server.address();
+    if (address === null || typeof address === "string") {
+        server.close();
+        throw new Error("MCP HTTP demo could not bind its local fixture");
+    }
+    const transport = createStreamableHttpMcpTransport(`http://127.0.0.1:${address.port}/mcp`, {
+        allow_loopback_http: true,
+    });
+    const client = new McpClient({ server_name: "http-fixture", transport });
+    let demo_result: McpDemoResult;
+    try {
+        await client.initialize();
+        const tools = await client.listTools();
+        const echo_tool = tools.find((tool) => tool.name === "echo");
+        if (echo_tool === undefined) throw new Error("MCP HTTP demo did not discover echo");
+        const result = await client.callTool(echo_tool.name, {
+            message: "hello over Streamable HTTP",
+        });
+        const first_content = result.content[0];
+        if (result.is_error || first_content?.type !== "text") {
+            throw new Error("MCP HTTP demo received an unexpected tool result");
+        }
+        demo_result = {
+            content: String(first_content.text ?? ""),
+            server_name: client.serverName(),
+            tool_name: canonicalMcpToolName(client.serverName(), echo_tool.name),
+        };
+    } finally {
+        await client.close();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    if (!delete_received) throw new Error("MCP HTTP demo did not delete its session");
+    return demo_result;
 }
 
 async function runConfiguredMcpServerCheck(
@@ -1212,6 +1326,7 @@ export interface CliDependencies {
     runAgentSearchDemo?: (query: string) => Promise<AgentDemoResult>;
     runMcpDemo?: () => Promise<McpDemoResult>;
     runMcpStdioDemo?: () => Promise<McpDemoResult>;
+    runMcpHttpDemo?: () => Promise<McpDemoResult>;
     runMcpServerCheck?: (
         name: string,
         config: McpClientConfig,
@@ -1237,6 +1352,7 @@ const defaultDependencies: CliDependencies = {
     runAgentSearchDemo: runOfflineSearchDemo,
     runMcpDemo: runOfflineMcpDemo,
     runMcpStdioDemo: runStdioMcpDemo,
+    runMcpHttpDemo: runStreamableHttpMcpDemo,
     runMcpServerCheck: runConfiguredMcpServerCheck,
 };
 
@@ -1320,6 +1436,16 @@ export async function runCli(
         if (positionals[0] === "mcp-stdio-demo" && positionals.length === 1) {
             try {
                 const result = await (dependencies.runMcpStdioDemo ?? runStdioMcpDemo)();
+                io.stdout(JSON.stringify(result));
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
+        if (positionals[0] === "mcp-http-demo" && positionals.length === 1) {
+            try {
+                const result = await (dependencies.runMcpHttpDemo ?? runStreamableHttpMcpDemo)();
                 io.stdout(JSON.stringify(result));
                 return 0;
             } catch (error) {

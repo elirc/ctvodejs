@@ -145,6 +145,44 @@ describe("runCli", () => {
         ]);
     });
 
+    it("runs the MCP HTTP demo through an injected network boundary", async () => {
+        const capture = captureIo();
+        const runMcpHttpDemo = vi.fn().mockResolvedValue({
+            content: "HTTP output",
+            server_name: "http-fixture",
+            tool_name: canonicalMcpToolName("http-fixture", "echo"),
+        });
+
+        expect(
+            await runCli(["mcp-http-demo"], capture.io, {
+                loadConfig: vi.fn(),
+                runMcpHttpDemo,
+            }),
+        ).toBe(0);
+        expect(runMcpHttpDemo).toHaveBeenCalledOnce();
+        expect(capture.stdout.map((line) => JSON.parse(line))).toEqual([
+            {
+                content: "HTTP output",
+                server_name: "http-fixture",
+                tool_name: canonicalMcpToolName("http-fixture", "echo"),
+            },
+        ]);
+    });
+
+    it("runs the real Streamable HTTP fixture and cleans up its session", async () => {
+        const capture = captureIo();
+
+        expect(await runCli(["mcp-http-demo"], capture.io, { loadConfig: vi.fn() })).toBe(0);
+        expect(capture.stderr).toEqual([]);
+        expect(capture.stdout.map((line) => JSON.parse(line))).toEqual([
+            {
+                content: "hello over Streamable HTTP",
+                server_name: "http-fixture",
+                tool_name: canonicalMcpToolName("http-fixture", "echo"),
+            },
+        ]);
+    });
+
     it("checks one configured MCP server through injected boundaries", async () => {
         const capture = captureIo();
         const loaded = {
