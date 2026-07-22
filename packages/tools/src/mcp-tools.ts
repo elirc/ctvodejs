@@ -2,10 +2,10 @@ import type { PermissionDecision, ThreadEvent } from "@ctvodejs/exec-events";
 import type { JsonValue } from "@ctvodejs/llm";
 import {
     McpClientError,
-    mcpToolToDefinition,
+    type McpRequestOptions,
     type McpTool,
     type McpToolCallResult,
-    type McpRequestOptions,
+    mcpToolToDefinition,
 } from "@ctvodejs/mcp";
 
 import type { RegisteredTool, ToolContext, ToolExecutionResult } from "./registry.js";
@@ -45,6 +45,19 @@ export type McpToolApprovalResolver = (
 export interface McpToolRegistryDependencies {
     client: McpToolCaller;
     tools: readonly McpTool[];
+    request_approval: McpToolApprovalResolver;
+    timeout_ms?: number;
+    now?: () => number;
+}
+
+export interface McpCatalogToolSource {
+    client: McpToolCaller;
+    provider_name: string;
+    tools: readonly McpTool[];
+}
+
+export interface McpCatalogToolRegistryDependencies {
+    catalog: readonly McpCatalogToolSource[];
     request_approval: McpToolApprovalResolver;
     timeout_ms?: number;
     now?: () => number;
@@ -254,6 +267,38 @@ export function createMcpToolRegistry(dependencies: McpToolRegistryDependencies)
         }
         toolNames.add(tool_name);
         registry.register(registered);
+    }
+    return registry;
+}
+
+/** Merge a fully initialized provider catalog before exposing any definition to a model. */
+export function createMcpCatalogToolRegistry(
+    dependencies: McpCatalogToolRegistryDependencies,
+): ToolRegistry {
+    const registry = new ToolRegistry();
+    const provider_names = new Set<string>();
+    for (const source of dependencies.catalog) {
+        if (source.provider_name.trim() === "") {
+            throw new RangeError("MCP catalog provider name must not be empty");
+        }
+        if (provider_names.has(source.provider_name)) {
+            throw new Error(`duplicate MCP catalog provider: ${source.provider_name}`);
+        }
+        if (source.client.serverName() !== source.provider_name) {
+            throw new Error(`MCP catalog identity mismatch: ${source.provider_name}`);
+        }
+        provider_names.add(source.provider_name);
+        registry.merge(
+            createMcpToolRegistry({
+                client: source.client,
+                tools: source.tools,
+                request_approval: dependencies.request_approval,
+                ...(dependencies.timeout_ms === undefined
+                    ? {}
+                    : { timeout_ms: dependencies.timeout_ms }),
+                ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
+            }),
+        );
     }
     return registry;
 }
