@@ -69,4 +69,18 @@ describe("runCli", () => {
         expect(capture.stderr).toEqual([]);
         expect(capture.stdout).toEqual(["Provider-neutral streaming works."]);
     });
+
+    it("checks provider configuration without printing the API key", async () => {
+        const capture = captureIo();
+        const apiKey = "secret-test-key";
+
+        expect(
+            await runCli(["provider-check", "openai"], capture.io, {
+                loadConfig: vi.fn(),
+                environment: { OPENAI_API_KEY: apiKey },
+            }),
+        ).toBe(0);
+        expect(capture.stdout).toEqual(["openai provider configuration is valid."]);
+        expect(JSON.stringify(capture)).not.toContain(apiKey);
+    });
 });

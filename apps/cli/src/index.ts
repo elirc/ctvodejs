@@ -5,7 +5,13 @@ import { pathToFileURL } from "node:url";
 
 import { loadConfig } from "@ctvodejs/config";
 import { serializeThreadEvent, type ThreadEvent } from "@ctvodejs/exec-events";
-import { generate, ScriptedProvider, textMessage } from "@ctvodejs/llm";
+import {
+    createOpenAIProvider,
+    createOpenRouterProvider,
+    generate,
+    ScriptedProvider,
+    textMessage,
+} from "@ctvodejs/llm";
 
 const version = "0.1.0";
 const helpText = `ctvodejs ${version}
@@ -16,11 +22,13 @@ Usage:
   ctvodejs event-demo
   ctvodejs config-check [path]
   ctvodejs llm-demo
+  ctvodejs provider-check <openai|openrouter>
 
 Commands:
   event-demo  Emit a minimal thread lifecycle as newline-delimited JSON.
   config-check  Validate layered configuration without displaying secrets.
   llm-demo  Exercise provider-neutral streaming without external credentials.
+  provider-check  Validate provider credentials locally without making a request.
 `;
 
 export interface CliIo {
@@ -35,9 +43,10 @@ const processIo: CliIo = {
 
 export interface CliDependencies {
     loadConfig: typeof loadConfig;
+    environment?: NodeJS.ProcessEnv;
 }
 
-const defaultDependencies: CliDependencies = { loadConfig };
+const defaultDependencies: CliDependencies = { loadConfig, environment: process.env };
 
 export async function runCli(
     argv: string[],
@@ -104,6 +113,30 @@ export async function runCli(
                 messages: [textMessage("user", "Run the offline demo")],
             });
             io.stdout(response.content ?? "");
+            return 0;
+        }
+        if (positionals[0] === "provider-check" && positionals.length === 2) {
+            const providerName = positionals[1];
+            const environment = dependencies.environment ?? process.env;
+            const keyVariable = providerName === "openai" ? "OPENAI_API_KEY" : "OPENROUTER_API_KEY";
+            const apiKey = environment[keyVariable];
+            if (providerName !== "openai" && providerName !== "openrouter") {
+                io.stderr(`Unknown provider: ${providerName}`);
+                return 2;
+            }
+            if (apiKey === undefined || apiKey.trim() === "") {
+                io.stderr(`${keyVariable} is not configured.`);
+                return 1;
+            }
+            const provider =
+                providerName === "openai"
+                    ? createOpenAIProvider({ api_key: apiKey })
+                    : createOpenRouterProvider({ api_key: apiKey });
+            provider.validateRequest({
+                model: "configuration-check",
+                messages: [textMessage("user", "configuration check")],
+            });
+            io.stdout(`${providerName} provider configuration is valid.`);
             return 0;
         }
         io.stderr(`Unknown command: ${positionals.join(" ")}`);
