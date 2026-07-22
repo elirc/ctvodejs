@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { runCli } from "./index.js";
 
@@ -17,10 +17,10 @@ function captureIo() {
 }
 
 describe("runCli", () => {
-    it("emits a complete demo lifecycle", () => {
+    it("emits a complete demo lifecycle", async () => {
         const capture = captureIo();
 
-        expect(runCli(["event-demo"], capture.io)).toBe(0);
+        expect(await runCli(["event-demo"], capture.io)).toBe(0);
         expect(capture.stderr).toEqual([]);
         expect(capture.stdout.map((line) => JSON.parse(line))).toEqual([
             { type: "thread.started", thread_id: "demo-thread" },
@@ -44,10 +44,21 @@ describe("runCli", () => {
         ]);
     });
 
-    it("returns a usage error for unknown commands", () => {
+    it("returns a usage error for unknown commands", async () => {
         const capture = captureIo();
 
-        expect(runCli(["not-a-command"], capture.io)).toBe(2);
+        expect(await runCli(["not-a-command"], capture.io)).toBe(2);
         expect(capture.stderr).toEqual(["Unknown command: not-a-command"]);
+    });
+
+    it("validates configuration through an injected loader", async () => {
+        const capture = captureIo();
+        const loadConfig = vi
+            .fn()
+            .mockResolvedValue({ config: {}, layers: [{}, {}], origins: new Map() });
+
+        expect(await runCli(["config-check", "custom.toml"], capture.io, { loadConfig })).toBe(0);
+        expect(loadConfig).toHaveBeenCalledWith({ workspaceConfigPath: "custom.toml" });
+        expect(capture.stdout).toEqual(["Configuration valid (2 active layers)."]);
     });
 });
