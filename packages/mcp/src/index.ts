@@ -4,6 +4,7 @@ export * from "./connection-manager.js";
 export * from "./conversion.js";
 export * from "./errors.js";
 export * from "./http-policy.js";
+export * from "./http-sse.js";
 export * from "./protocol.js";
 export * from "./stdio-transport.js";
 export * from "./transcript-transport.js";
