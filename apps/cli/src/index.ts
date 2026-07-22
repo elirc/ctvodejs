@@ -21,6 +21,12 @@ import {
     ScriptedProvider,
     textMessage,
 } from "@ctvodejs/llm";
+import {
+    MCP_PROTOCOL_VERSION,
+    McpClient,
+    mcpToolToDefinition,
+    TranscriptMcpTransport,
+} from "@ctvodejs/mcp";
 import { DefaultCommandPolicy, type CommandPolicy } from "@ctvodejs/safety";
 import { discoverSkills } from "@ctvodejs/skills";
 import {
@@ -47,6 +53,7 @@ Usage:
   ctvodejs event-demo
   ctvodejs config-check [path]
   ctvodejs llm-demo
+  ctvodejs mcp-demo
   ctvodejs provider-check <anthropic|openai|openrouter>
   ctvodejs skills-list [root]
   ctvodejs exec-policy <program> [args...]
@@ -64,6 +71,7 @@ Commands:
   event-demo  Emit a minimal thread lifecycle as newline-delimited JSON.
   config-check  Validate layered configuration without displaying secrets.
   llm-demo  Exercise provider-neutral streaming without external credentials.
+  mcp-demo  Exercise MCP initialization, tool discovery, and a tool call offline.
   provider-check  Validate provider credentials locally without making a request.
   skills-list  Discover and validate skill metadata without loading instructions.
   exec-policy  Inspect a command policy decision without executing the command.
@@ -81,6 +89,12 @@ Commands:
 export interface AgentDemoResult {
     content: string;
     session_id: string;
+}
+
+export interface McpDemoResult {
+    content: string;
+    server_name: string;
+    tool_name: string;
 }
 
 export type CommandDemoDecision = "allow" | "deny";
@@ -106,6 +120,72 @@ function queuedProvider(
             return provider.stream(request, options);
         },
     };
+}
+
+async function runOfflineMcpDemo(): Promise<McpDemoResult> {
+    const transport = new TranscriptMcpTransport([
+        {
+            type: "request",
+            method: "initialize",
+            result: {
+                protocolVersion: MCP_PROTOCOL_VERSION,
+                capabilities: { tools: {} },
+                serverInfo: { name: "fixture-server", version: "1.0.0" },
+            },
+        },
+        { type: "notification", method: "notifications/initialized" },
+        {
+            type: "request",
+            method: "tools/list",
+            result: {
+                tools: [
+                    {
+                        name: "echo",
+                        description: "Echo one message.",
+                        inputSchema: {
+                            type: "object",
+                            properties: { message: { type: "string" } },
+                            required: ["message"],
+                        },
+                    },
+                ],
+            },
+        },
+        {
+            type: "request",
+            method: "tools/call",
+            params: { name: "echo", arguments: { message: "hello from MCP" } },
+            result: { content: [{ type: "text", text: "hello from MCP" }] },
+        },
+    ]);
+    const client = new McpClient({ server_name: "fixture", transport });
+    try {
+        await client.initialize();
+        const tools = await client.listTools();
+        const tool = tools[0];
+        if (tools.length !== 1 || tool === undefined) {
+            throw new Error("MCP demo expected exactly one tool");
+        }
+        const definition = mcpToolToDefinition(client.serverName(), tool);
+        const result = await client.callTool(tool.name, { message: "hello from MCP" });
+        const firstContent = result.content[0];
+        if (
+            definition.function?.name !== "mcp::fixture::echo" ||
+            result.is_error ||
+            firstContent?.type !== "text" ||
+            firstContent.text !== "hello from MCP"
+        ) {
+            throw new Error("MCP demo transcript produced an unexpected result");
+        }
+        transport.assertComplete();
+        return {
+            content: firstContent.text,
+            server_name: client.serverName(),
+            tool_name: definition.function.name,
+        };
+    } finally {
+        await client.close();
+    }
 }
 
 async function runOfflineSkillDemo(): Promise<AgentDemoResult> {
@@ -781,6 +861,7 @@ export interface CliDependencies {
     runAgentWriteDemo?: (mode: WriteDemoMode) => Promise<AgentDemoResult>;
     runAgentPatchDemo?: () => Promise<AgentDemoResult>;
     runAgentSearchDemo?: (query: string) => Promise<AgentDemoResult>;
+    runMcpDemo?: () => Promise<McpDemoResult>;
 }
 
 const defaultDependencies: CliDependencies = {
@@ -796,6 +877,7 @@ const defaultDependencies: CliDependencies = {
     runAgentWriteDemo: runOfflineWriteDemo,
     runAgentPatchDemo: runOfflinePatchDemo,
     runAgentSearchDemo: runOfflineSearchDemo,
+    runMcpDemo: runOfflineMcpDemo,
 };
 
 export async function runCli(
@@ -864,6 +946,16 @@ export async function runCli(
             });
             io.stdout(response.content ?? "");
             return 0;
+        }
+        if (positionals[0] === "mcp-demo" && positionals.length === 1) {
+            try {
+                const result = await (dependencies.runMcpDemo ?? runOfflineMcpDemo)();
+                io.stdout(JSON.stringify(result));
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
         }
         if (positionals[0] === "provider-check" && positionals.length === 2) {
             const providerName = positionals[1];

@@ -74,6 +74,39 @@ describe("runCli", () => {
         expect(capture.stdout).toEqual(["Provider-neutral streaming works."]);
     });
 
+    it("runs the MCP lifecycle and tool-call demo through an injected boundary", async () => {
+        const capture = captureIo();
+        const runMcpDemo = vi.fn().mockResolvedValue({
+            content: "fixture output",
+            server_name: "fixture",
+            tool_name: "mcp::fixture::echo",
+        });
+
+        expect(await runCli(["mcp-demo"], capture.io, { loadConfig: vi.fn(), runMcpDemo })).toBe(0);
+        expect(runMcpDemo).toHaveBeenCalledOnce();
+        expect(capture.stdout.map((line) => JSON.parse(line))).toEqual([
+            {
+                content: "fixture output",
+                server_name: "fixture",
+                tool_name: "mcp::fixture::echo",
+            },
+        ]);
+    });
+
+    it("runs the real MCP transcript fully offline", async () => {
+        const capture = captureIo();
+
+        expect(await runCli(["mcp-demo"], capture.io, { loadConfig: vi.fn() })).toBe(0);
+        expect(capture.stderr).toEqual([]);
+        expect(capture.stdout.map((line) => JSON.parse(line))).toEqual([
+            {
+                content: "hello from MCP",
+                server_name: "fixture",
+                tool_name: "mcp::fixture::echo",
+            },
+        ]);
+    });
+
     it("checks provider configuration without printing the API key", async () => {
         const capture = captureIo();
         const apiKey = "secret-test-key";
