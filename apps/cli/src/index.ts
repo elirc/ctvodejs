@@ -3,6 +3,7 @@
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
+import { loadConfig } from "@ctvodejs/config";
 import { serializeThreadEvent, type ThreadEvent } from "@ctvodejs/exec-events";
 
 const version = "0.1.0";
@@ -12,9 +13,11 @@ Usage:
   ctvodejs --help
   ctvodejs --version
   ctvodejs event-demo
+  ctvodejs config-check [path]
 
 Commands:
   event-demo  Emit a minimal thread lifecycle as newline-delimited JSON.
+  config-check  Validate layered configuration without displaying secrets.
 `;
 
 export interface CliIo {
@@ -27,7 +30,17 @@ const processIo: CliIo = {
     stderr: (line) => console.error(line),
 };
 
-export function runCli(argv: string[], io: CliIo = processIo): number {
+export interface CliDependencies {
+    loadConfig: typeof loadConfig;
+}
+
+const defaultDependencies: CliDependencies = { loadConfig };
+
+export async function runCli(
+    argv: string[],
+    io: CliIo = processIo,
+    dependencies: CliDependencies = defaultDependencies,
+): Promise<number> {
     let values: { help?: boolean; version?: boolean };
     let positionals: string[];
 
@@ -56,6 +69,18 @@ export function runCli(argv: string[], io: CliIo = processIo): number {
     }
 
     if (positionals[0] !== "event-demo" || positionals.length !== 1) {
+        if (positionals[0] === "config-check" && positionals.length <= 2) {
+            try {
+                const loaded = await dependencies.loadConfig({
+                    workspaceConfigPath: positionals[1],
+                });
+                io.stdout(`Configuration valid (${loaded.layers.length} active layers).`);
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
         io.stderr(`Unknown command: ${positionals.join(" ")}`);
         return 2;
     }
@@ -95,5 +120,7 @@ export function runCli(argv: string[], io: CliIo = processIo): number {
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
-    process.exitCode = runCli(process.argv.slice(2));
+    runCli(process.argv.slice(2)).then((exitCode) => {
+        process.exitCode = exitCode;
+    });
 }

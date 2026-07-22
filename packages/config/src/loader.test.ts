@@ -1,0 +1,90 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { ConfigValidationError, loadConfig } from "./loader.js";
+
+const temporaryDirectories: string[] = [];
+
+async function temporaryDirectory(): Promise<string> {
+    const directory = await mkdtemp(join(tmpdir(), "ctvodejs-config-"));
+    temporaryDirectories.push(directory);
+    return directory;
+}
+
+afterEach(async () => {
+    await Promise.all(
+        temporaryDirectories
+            .splice(0)
+            .map((directory) => rm(directory, { recursive: true, force: true })),
+    );
+});
+
+describe("loadConfig", () => {
+    it("loads defaults when optional files are missing", async () => {
+        const cwd = await temporaryDirectory();
+        const loaded = await loadConfig({ cwd, userConfigPath: false, environment: {} });
+
+        expect(loaded.config.agent.provider).toBe("openrouter");
+        expect(loaded.config.agent.harness.max_tool_wall_clock_secs).toBe(600);
+        expect(loaded.config.automation.full_auto.enabled).toBe(false);
+        expect(loaded.config.context.dynamic.tool_output_threshold).toBe(8_192);
+    });
+
+    it("applies defaults, user, workspace, environment, then CLI", async () => {
+        const cwd = await temporaryDirectory();
+        const userFile = join(cwd, "user.toml");
+        const workspaceFile = join(cwd, "workspace.toml");
+        await writeFile(userFile, '[agent]\nprovider = "user"\n', "utf8");
+        await writeFile(workspaceFile, '[agent]\nprovider = "workspace"\n', "utf8");
+
+        const loaded = await loadConfig({
+            cwd,
+            userConfigPath: userFile,
+            workspaceConfigPath: workspaceFile,
+            environment: { VTCODE_AGENT_PROVIDER: "environment" },
+            cliOverrides: { agent: { provider: "cli" } },
+        });
+
+        expect(loaded.config.agent.provider).toBe("cli");
+        expect(loaded.origins.get("agent.provider")?.kind).toBe("cli");
+        expect(loaded.layers.map((layer) => layer.source.kind)).toEqual([
+            "defaults",
+            "user",
+            "workspace",
+            "environment",
+            "cli",
+        ]);
+    });
+
+    it("reports the file responsible for invalid TOML", async () => {
+        const cwd = await temporaryDirectory();
+        const workspaceFile = join(cwd, "vtcode.toml");
+        await writeFile(workspaceFile, "[agent\nprovider = broken", "utf8");
+
+        await expect(
+            loadConfig({ cwd, userConfigPath: false, environment: {} }),
+        ).rejects.toMatchObject({
+            name: "ConfigFileError",
+            file: workspaceFile,
+            operation: "parse",
+        });
+    });
+
+    it("reports the winning source for invalid merged values", async () => {
+        const cwd = await temporaryDirectory();
+        const workspaceFile = join(cwd, "vtcode.toml");
+        await writeFile(workspaceFile, "[automation.full_auto]\nmax_turns = -1\n", "utf8");
+
+        try {
+            await loadConfig({ cwd, userConfigPath: false, environment: {} });
+            expect.fail("expected configuration validation to fail");
+        } catch (error) {
+            expect(error).toBeInstanceOf(ConfigValidationError);
+            expect((error as Error).message).toContain("automation.full_auto.max_turns");
+            expect((error as Error).message).toContain(`workspace:${workspaceFile}`);
+        }
+    });
+});

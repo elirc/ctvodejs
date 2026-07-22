@@ -6,7 +6,7 @@ Each row should become one or more issues with a runnable vertical outcome.
 | Phase | Rust source | TypeScript target | Outcome | Status |
 | --- | --- | --- | --- | --- |
 | 1 | `vtcode-exec-events` | `@ctvodejs/exec-events` | Complete runtime event wire contract | Complete |
-| 2 | `vtcode-config` | `@ctvodejs/config` | Layered config loading and schema | Planned |
+| 2 | `vtcode-config` | `@ctvodejs/config` | Layered loader and core runtime schema | In progress |
 | 3 | `vtcode-llm` | `@ctvodejs/llm` | Provider-neutral streaming API | Planned |
 | 4 | `vtcode-safety` + bash runner | `@ctvodejs/safety`, `@ctvodejs/exec` | Safe local command execution | Planned |
 | 5 | `vtcode-session-store` | `@ctvodejs/session-store` | Append-only event persistence | Planned |

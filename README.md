@@ -14,6 +14,7 @@ Prerequisites: Node.js 22+ and pnpm 9+.
 pnpm install
 pnpm check
 pnpm --filter ctvodejs start -- event-demo
+pnpm --filter ctvodejs start -- config-check ./vtcode.toml
 ```
 
 The demo command emits JSON lifecycle events using the same wire names as
@@ -23,6 +24,7 @@ VTCode's authoritative `ThreadEvent` contract.
 
 - `apps/cli` contains the end-user command-line application.
 - `packages/exec-events` owns the shared runtime event contract.
+- `packages/config` owns layered configuration loading and runtime validation.
 - `docs/adr` records decisions that should survive individual pull requests.
 - `docs/migration-roadmap.md` maps Rust crates to planned TypeScript packages.
 - `CONTRIBUTING.md` explains the issue-to-PR workflow used by this project.
