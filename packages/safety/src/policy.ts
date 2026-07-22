@@ -12,6 +12,7 @@ export type RiskCategory =
     | "none"
     | "unknown"
     | "shell"
+    | "filesystem"
     | "destructive"
     | "privilege"
     | "disk"

@@ -1,9 +1,14 @@
-import { mkdtemp, mkdir, rm, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { ensureWorkspaceContained, WorkspaceEscapeError } from "./workspace.js";
+import {
+    ensureWorkspaceContained,
+    resolveWorkspaceWriteTarget,
+    WorkspaceEscapeError,
+    WorkspaceWriteSymlinkError,
+} from "./workspace.js";
 
 const cleanup_paths: string[] = [];
 
@@ -44,6 +49,47 @@ describe("ensureWorkspaceContained", () => {
 
         await expect(ensureWorkspaceContained(workspace, link)).rejects.toBeInstanceOf(
             WorkspaceEscapeError,
+        );
+    });
+});
+
+describe("resolveWorkspaceWriteTarget", () => {
+    it("resolves existing and new files through a canonical parent", async () => {
+        const { workspace } = await fixture();
+        await writeFile(path.join(workspace, "src", "existing.txt"), "before");
+
+        await expect(
+            resolveWorkspaceWriteTarget(workspace, "src/existing.txt"),
+        ).resolves.toMatchObject({
+            canonical_path: path.join(workspace, "src", "existing.txt"),
+            exists: true,
+            relative_path: "src/existing.txt",
+        });
+        await expect(
+            resolveWorkspaceWriteTarget(workspace, path.join("src", "new.txt")),
+        ).resolves.toMatchObject({
+            canonical_path: path.join(workspace, "src", "new.txt"),
+            exists: false,
+            relative_path: "src/new.txt",
+        });
+    });
+
+    it("rejects traversal, escaped parents, and symbolic-link targets", async () => {
+        const { outside, workspace } = await fixture();
+        await writeFile(path.join(outside, "secret.txt"), "secret");
+        await symlink(
+            outside,
+            path.join(workspace, "outside-link"),
+            process.platform === "win32" ? "junction" : "dir",
+        );
+        await expect(resolveWorkspaceWriteTarget(workspace, "../new.txt")).rejects.toBeInstanceOf(
+            WorkspaceEscapeError,
+        );
+        await expect(
+            resolveWorkspaceWriteTarget(workspace, "outside-link/new.txt"),
+        ).rejects.toBeInstanceOf(WorkspaceEscapeError);
+        await expect(resolveWorkspaceWriteTarget(workspace, "outside-link")).rejects.toBeInstanceOf(
+            WorkspaceWriteSymlinkError,
         );
     });
 });

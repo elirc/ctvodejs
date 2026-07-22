@@ -1,4 +1,4 @@
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import path from "node:path";
 
 export class WorkspaceEscapeError extends Error {
@@ -15,6 +15,34 @@ export class WorkspaceEscapeError extends Error {
     }
 }
 
+export class WorkspaceWriteSymlinkError extends Error {
+    constructor(readonly candidate: string) {
+        super(`refusing to write through symbolic link: ${JSON.stringify(candidate)}`);
+        this.name = "WorkspaceWriteSymlinkError";
+    }
+}
+
+export interface WorkspaceWriteTarget {
+    canonical_path: string;
+    canonical_root: string;
+    exists: boolean;
+    relative_path: string;
+}
+
+function isContained(canonical_root: string, canonical_candidate: string): boolean {
+    const relative = path.relative(canonical_root, canonical_candidate);
+    return (
+        relative === "" ||
+        (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative))
+    );
+}
+
+function requireContained(canonical_root: string, canonical_candidate: string): void {
+    if (!isContained(canonical_root, canonical_candidate)) {
+        throw new WorkspaceEscapeError(canonical_root, canonical_candidate);
+    }
+}
+
 export async function ensureWorkspaceContained(
     workspace_root: string,
     candidate: string,
@@ -22,14 +50,43 @@ export async function ensureWorkspaceContained(
     const canonical_root = await realpath(workspace_root);
     const resolved_candidate = path.resolve(canonical_root, candidate);
     const canonical_candidate = await realpath(resolved_candidate);
-    const relative = path.relative(canonical_root, canonical_candidate);
+    requireContained(canonical_root, canonical_candidate);
+    return canonical_candidate;
+}
 
-    if (
-        relative === "" ||
-        (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative))
-    ) {
-        return canonical_candidate;
+export async function resolveWorkspaceWriteTarget(
+    workspace_root: string,
+    candidate: string,
+): Promise<WorkspaceWriteTarget> {
+    const canonical_root = await realpath(workspace_root);
+    const resolved_candidate = path.resolve(canonical_root, candidate);
+    requireContained(canonical_root, resolved_candidate);
+    if (resolved_candidate === canonical_root) {
+        throw new Error("workspace root cannot be used as a file target");
     }
 
-    throw new WorkspaceEscapeError(canonical_root, canonical_candidate);
+    const canonical_parent = await realpath(path.dirname(resolved_candidate));
+    requireContained(canonical_root, canonical_parent);
+    const canonical_path = path.join(canonical_parent, path.basename(resolved_candidate));
+    requireContained(canonical_root, canonical_path);
+
+    let exists = true;
+    try {
+        const details = await lstat(canonical_path);
+        if (details.isSymbolicLink()) {
+            throw new WorkspaceWriteSymlinkError(candidate);
+        }
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            throw error;
+        }
+        exists = false;
+    }
+
+    return {
+        canonical_path,
+        canonical_root,
+        exists,
+        relative_path: path.relative(canonical_root, canonical_path).split(path.sep).join("/"),
+    };
 }

@@ -1,11 +1,14 @@
 #!/usr/bin/env node
 
 import { randomUUID } from "node:crypto";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
 import { loadConfig } from "@ctvodejs/config";
-import { AgentSession } from "@ctvodejs/core";
+import { AgentSession, MemoryEventJournal } from "@ctvodejs/core";
 import { DryRunCommandExecutor } from "@ctvodejs/exec";
 import { serializeThreadEvent, type ThreadEvent } from "@ctvodejs/exec-events";
 import {
@@ -23,7 +26,11 @@ import {
     SessionEventStore,
     type SessionManifest,
 } from "@ctvodejs/session-store";
-import { createCommandTool, createReadOnlyToolRegistry } from "@ctvodejs/tools";
+import {
+    createCommandTool,
+    createReadOnlyToolRegistry,
+    createWriteFileTool,
+} from "@ctvodejs/tools";
 
 const version = "0.1.0";
 const helpText = `ctvodejs ${version}
@@ -41,6 +48,7 @@ Usage:
   ctvodejs agent-demo [prompt...]
   ctvodejs agent-tools-demo [path]
   ctvodejs agent-command-demo <allow|deny> <program> [args...]
+  ctvodejs agent-write-demo <create|replace|deny>
 
 Commands:
   event-demo  Emit a minimal thread lifecycle as newline-delimited JSON.
@@ -53,6 +61,7 @@ Commands:
   agent-demo  Run one offline scripted agent turn and persist its lifecycle.
   agent-tools-demo  Run an offline, workspace-contained read-tool continuation.
   agent-command-demo  Exercise approval-gated command flow with a dry-run executor.
+  agent-write-demo  Exercise previewed file writes in a disposable workspace.
 `;
 
 export interface AgentDemoResult {
@@ -61,6 +70,7 @@ export interface AgentDemoResult {
 }
 
 export type CommandDemoDecision = "allow" | "deny";
+export type WriteDemoMode = "create" | "deny" | "replace";
 
 function queuedProvider(providers: readonly ScriptedProvider[]): LLMProvider {
     let request_index = 0;
@@ -240,6 +250,127 @@ async function runOfflineCommandDemo(
     return { content, session_id };
 }
 
+async function runOfflineWriteDemo(mode: WriteDemoMode): Promise<AgentDemoResult> {
+    const fixture_root = await mkdtemp(path.join(tmpdir(), "ctvodejs-write-demo-"));
+    const workspace_root = path.join(fixture_root, "workspace");
+    const requested_path = mode === "create" ? "created.txt" : "existing.txt";
+    const target_path = path.join(workspace_root, requested_path);
+    const session_id = `write-demo-${randomUUID()}`;
+    try {
+        await mkdir(workspace_root);
+        if (mode !== "create") {
+            await writeFile(target_path, "before\n");
+        }
+        const registry = createReadOnlyToolRegistry().register(
+            createWriteFileTool({
+                request_approval: async () => (mode === "deny" ? "deny" : "allow"),
+            }),
+        );
+        const journal = new MemoryEventJournal();
+        const provider = queuedProvider([
+            new ScriptedProvider([
+                {
+                    event: {
+                        type: "tool_call.started",
+                        call_id: "call-write",
+                        name: "write_file",
+                    },
+                },
+                {
+                    event: {
+                        type: "tool_call.delta",
+                        call_id: "call-write",
+                        delta: JSON.stringify({ path: requested_path, content: "after\n" }),
+                    },
+                },
+                {
+                    event: {
+                        type: "done",
+                        response: {
+                            model: "scripted-write-demo",
+                            finish_reason: "tool_calls",
+                            tool_references: [],
+                        },
+                    },
+                },
+            ]),
+            new ScriptedProvider([
+                {
+                    event: {
+                        type: "text.delta",
+                        delta: `File write ${mode} completed in a disposable workspace.`,
+                    },
+                },
+                {
+                    event: {
+                        type: "done",
+                        response: {
+                            model: "scripted-write-demo",
+                            finish_reason: "stop",
+                            tool_references: [],
+                        },
+                    },
+                },
+            ]),
+        ]);
+        const session = await AgentSession.create({
+            thread_id: `thread-${randomUUID()}`,
+            session_id,
+            model: "scripted-write-demo",
+            provider,
+            journal,
+            tool_definitions: registry.definitions(),
+        });
+        const outcome = await session.runWithTools(
+            `Demonstrate ${mode} file write`,
+            (call, options) =>
+                registry.execute(call, {
+                    workspace_root,
+                    signal: options.signal,
+                    emit: options.emit,
+                }),
+            { max_tool_rounds: 1 },
+        );
+        const actual_content = await readFile(target_path, "utf8").catch(
+            (error: NodeJS.ErrnoException) => {
+                if (error.code === "ENOENT") {
+                    return null;
+                }
+                throw error;
+            },
+        );
+        const expected_content = mode === "deny" ? "before\n" : "after\n";
+        if (actual_content !== expected_content) {
+            throw new Error(`write demo verification failed for ${mode}`);
+        }
+        const lifecycle_types = journal.events.map((event) => event.type);
+        if (
+            !lifecycle_types.includes("permission.requested") ||
+            !lifecycle_types.includes("permission.resolved")
+        ) {
+            throw new Error("write demo did not persist its permission lifecycle");
+        }
+        if (
+            mode !== "deny" &&
+            !journal.events.some(
+                (event) => event.type === "item.completed" && event.item.type === "file_change",
+            )
+        ) {
+            throw new Error("write demo did not persist its file change lifecycle");
+        }
+        const result_content =
+            outcome.type === "final"
+                ? (outcome.result.response.content ?? "")
+                : outcome.type === "tool_error"
+                  ? (outcome.results.at(-1)?.result.content ?? "File write stopped.")
+                  : "File write reached its round limit.";
+        await session.complete({ result: result_content });
+        return { content: result_content, session_id };
+    } finally {
+        await rm(fixture_root, { force: true, recursive: true });
+    }
+}
+
 async function runOfflineAgentDemo(prompt: string): Promise<AgentDemoResult> {
     const session_id = `demo-${randomUUID()}`;
     const journal = await SessionEventStore.open({
@@ -295,6 +426,7 @@ export interface CliDependencies {
         program: string,
         args: readonly string[],
     ) => Promise<AgentDemoResult>;
+    runAgentWriteDemo?: (mode: WriteDemoMode) => Promise<AgentDemoResult>;
 }
 
 const defaultDependencies: CliDependencies = {
@@ -306,6 +438,7 @@ const defaultDependencies: CliDependencies = {
     runAgentDemo: runOfflineAgentDemo,
     runAgentToolsDemo: runOfflineToolsDemo,
     runAgentCommandDemo: runOfflineCommandDemo,
+    runAgentWriteDemo: runOfflineWriteDemo,
 };
 
 export async function runCli(
@@ -488,6 +621,25 @@ export async function runCli(
                     program,
                     positionals.slice(3),
                 );
+                io.stdout(result.content);
+                io.stdout(`Session: ${result.session_id}`);
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
+        if (positionals[0] === "agent-write-demo") {
+            const mode = positionals[1];
+            if (
+                (mode !== "create" && mode !== "replace" && mode !== "deny") ||
+                positionals.length !== 2
+            ) {
+                io.stderr("Usage: ctvodejs agent-write-demo <create|replace|deny>");
+                return 2;
+            }
+            try {
+                const result = await (dependencies.runAgentWriteDemo ?? runOfflineWriteDemo)(mode);
                 io.stdout(result.content);
                 io.stdout(`Session: ${result.session_id}`);
                 return 0;
