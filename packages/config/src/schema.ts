@@ -108,7 +108,25 @@ export const mcpStdioProviderConfigSchema = z
         env: z.record(environmentNameSchema, environmentValueSchema).default({}),
         inherit_env: z.array(environmentNameSchema).max(256).default([]),
     })
-    .loose();
+    .loose()
+    .superRefine((provider, context) => {
+        for (const field of [
+            "endpoint",
+            "api_key_env",
+            "protocol_version",
+            "http_headers",
+            "env_http_headers",
+            "allow_loopback_http",
+        ]) {
+            if (field in provider) {
+                context.addIssue({
+                    code: "custom",
+                    message: "is not valid for stdio transport",
+                    path: [field],
+                });
+            }
+        }
+    });
 
 export const mcpHttpProviderConfigSchema = z
     .object({
@@ -133,6 +151,15 @@ export const mcpHttpProviderConfigSchema = z
     })
     .loose()
     .superRefine((provider, context) => {
+        for (const field of ["command", "args", "working_directory", "env", "inherit_env"]) {
+            if (field in provider) {
+                context.addIssue({
+                    code: "custom",
+                    message: "is not valid for HTTP transport",
+                    path: [field],
+                });
+            }
+        }
         let protocol: string | undefined;
         try {
             protocol = new URL(provider.endpoint).protocol;

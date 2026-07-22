@@ -197,6 +197,26 @@ describe("loadConfig", () => {
         );
     });
 
+    it("rejects fields from the other provider transport", async () => {
+        const cwd = await temporaryDirectory();
+        const workspaceFile = join(cwd, "vtcode.toml");
+        await writeFile(
+            workspaceFile,
+            `[mcp]\n` +
+                `enabled = true\n` +
+                `[[mcp.providers]]\n` +
+                `name = "mixed"\n` +
+                `transport = "http"\n` +
+                `endpoint = "https://mcp.example.test/rpc"\n` +
+                `command = "node"\n`,
+            "utf8",
+        );
+
+        await expect(loadConfig({ cwd, userConfigPath: false, environment: {} })).rejects.toThrow(
+            "command: is not valid for HTTP transport",
+        );
+    });
+
     it("rejects duplicate provider names with the responsible source", async () => {
         const cwd = await temporaryDirectory();
         const workspaceFile = join(cwd, "vtcode.toml");
