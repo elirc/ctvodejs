@@ -253,6 +253,7 @@ export class StdioMcpTransport implements McpTransport {
             );
             if (child.pid === undefined) this.#resolve_exit();
         });
+        child.once("exit", (code, signal) => this.#onExit(code, signal));
         child.once("close", (code, signal) => this.#onClose(code, signal));
     }
 
@@ -644,6 +645,17 @@ export class StdioMcpTransport implements McpTransport {
             this.#stderr_buffer = Buffer.concat([this.#stderr_buffer, accepted]);
         }
         if (accepted.byteLength < chunk.byteLength) this.#stderr_truncated = true;
+    }
+
+    #onExit(code: number | null, signal: NodeJS.Signals | null): void {
+        if (this.#state === "closing" || this.#failure !== undefined) return;
+        this.#failure = new StdioMcpTransportError(
+            "closed",
+            `MCP stdio process exited (code=${String(code)}, signal=${String(signal)})`,
+        );
+        this.#state = "closed";
+        this.#rejectPending(this.#failure);
+        for (const controller of this.#notification_controllers) controller.abort();
     }
 
     #onClose(code: number | null, signal: NodeJS.Signals | null): void {

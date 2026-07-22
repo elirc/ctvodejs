@@ -185,6 +185,7 @@ describe("StdioMcpTransport integration", () => {
         ["blank", "protocol"],
         ["invalid-utf8", "protocol"],
         ["malformed", "protocol"],
+        ["non-object", "protocol"],
         ["oversized", "limit"],
         ["server-request", "protocol"],
     ])("fails closed for %s stdout", async (mode, kind) => {
@@ -213,6 +214,16 @@ describe("StdioMcpTransport integration", () => {
         });
         await stubborn.close();
         expect(stubborn.state()).toBe("closed");
+    });
+
+    it("rejects pending requests when close begins", async () => {
+        const item = await transport(await workspace());
+        const pending = item.request(toolCall(61, "in flight", 500));
+        void pending.catch(() => undefined);
+
+        const closing = item.close();
+        await expect(pending).rejects.toMatchObject({ kind: "closed" });
+        await closing;
     });
 });
 

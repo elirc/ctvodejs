@@ -36,6 +36,10 @@ function handleRequest(message) {
         process.stdout.write("not-json\n");
         return;
     }
+    if (mode === "non-object") {
+        process.stdout.write("42\n");
+        return;
+    }
     if (mode === "blank") {
         process.stdout.write("\n");
         return;
