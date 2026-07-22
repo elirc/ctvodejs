@@ -253,4 +253,30 @@ describe("runCli", () => {
         expect(runAgentWriteDemo).not.toHaveBeenCalled();
         expect(capture.stderr).toEqual(["Usage: ctvodejs agent-write-demo <create|replace|deny>"]);
     });
+
+    it("runs the transactional patch demo through an injected boundary", async () => {
+        const capture = captureIo();
+        const runAgentPatchDemo = vi.fn().mockResolvedValue({
+            content: "patch complete",
+            session_id: "patch-demo-1",
+        });
+
+        expect(
+            await runCli(["agent-patch-demo"], capture.io, {
+                loadConfig: vi.fn(),
+                runAgentPatchDemo,
+            }),
+        ).toBe(0);
+        expect(runAgentPatchDemo).toHaveBeenCalledOnce();
+        expect(capture.stdout).toEqual(["patch complete", "Session: patch-demo-1"]);
+    });
+
+    it("runs and verifies the real disposable transactional patch workflow", async () => {
+        const capture = captureIo();
+
+        expect(await runCli(["agent-patch-demo"], capture.io, { loadConfig: vi.fn() })).toBe(0);
+        expect(capture.stderr).toEqual([]);
+        expect(capture.stdout[0]).toContain("Transactional patch completed");
+        expect(capture.stdout[1]).toMatch(/^Session: patch-demo-/);
+    });
 });

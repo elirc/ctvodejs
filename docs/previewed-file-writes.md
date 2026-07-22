@@ -50,7 +50,8 @@ local filesystems. Temporary artifacts are removed on rejected preconditions and
 - The target must be absent or a regular file.
 - Existing and proposed content must round-trip as valid UTF-8 text without NUL bytes.
 - Existing and proposed content are each capped at 1 MiB.
-- Delete, move, directory creation, patch hunks, and multi-file transactions are separate features.
+- Directory creation remains separate. Delete, move, patch hunks, and multi-file transactions are
+  available through [`apply_patch`](transactional-apply-patch.md).
 
 ## Disposable demonstrations
 

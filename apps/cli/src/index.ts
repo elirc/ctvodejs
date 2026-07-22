@@ -27,6 +27,7 @@ import {
     type SessionManifest,
 } from "@ctvodejs/session-store";
 import {
+    createApplyPatchTool,
     createCommandTool,
     createReadOnlyToolRegistry,
     createWriteFileTool,
@@ -49,6 +50,7 @@ Usage:
   ctvodejs agent-tools-demo [path]
   ctvodejs agent-command-demo <allow|deny> <program> [args...]
   ctvodejs agent-write-demo <create|replace|deny>
+  ctvodejs agent-patch-demo
 
 Commands:
   event-demo  Emit a minimal thread lifecycle as newline-delimited JSON.
@@ -62,6 +64,7 @@ Commands:
   agent-tools-demo  Run an offline, workspace-contained read-tool continuation.
   agent-command-demo  Exercise approval-gated command flow with a dry-run executor.
   agent-write-demo  Exercise previewed file writes in a disposable workspace.
+  agent-patch-demo  Exercise a transactional multi-file patch in a disposable workspace.
 `;
 
 export interface AgentDemoResult {
@@ -371,6 +374,121 @@ async function runOfflineWriteDemo(mode: WriteDemoMode): Promise<AgentDemoResult
     }
 }
 
+async function runOfflinePatchDemo(): Promise<AgentDemoResult> {
+    const fixture_root = await mkdtemp(path.join(tmpdir(), "ctvodejs-patch-demo-"));
+    const workspace_root = path.join(fixture_root, "workspace");
+    const session_id = `patch-demo-${randomUUID()}`;
+    const patch = [
+        "*** Begin Patch",
+        "*** Add File: added.txt",
+        "+added",
+        "*** Update File: update.txt",
+        "-before",
+        "+after",
+        "*** Delete File: delete.txt",
+        "*** End Patch",
+    ].join("\n");
+    try {
+        await mkdir(workspace_root);
+        await Promise.all([
+            writeFile(path.join(workspace_root, "update.txt"), "before\n"),
+            writeFile(path.join(workspace_root, "delete.txt"), "delete\n"),
+        ]);
+        const registry = createReadOnlyToolRegistry().register(
+            createApplyPatchTool({ request_approval: async () => "allow" }),
+        );
+        const journal = new MemoryEventJournal();
+        const provider = queuedProvider([
+            new ScriptedProvider([
+                {
+                    event: {
+                        type: "tool_call.started",
+                        call_id: "call-patch",
+                        name: "apply_patch",
+                    },
+                },
+                {
+                    event: {
+                        type: "tool_call.delta",
+                        call_id: "call-patch",
+                        delta: JSON.stringify({ input: patch }),
+                    },
+                },
+                {
+                    event: {
+                        type: "done",
+                        response: {
+                            model: "scripted-patch-demo",
+                            finish_reason: "tool_calls",
+                            tool_references: [],
+                        },
+                    },
+                },
+            ]),
+            new ScriptedProvider([
+                {
+                    event: {
+                        type: "text.delta",
+                        delta: "Transactional patch completed in a disposable workspace.",
+                    },
+                },
+                {
+                    event: {
+                        type: "done",
+                        response: {
+                            model: "scripted-patch-demo",
+                            finish_reason: "stop",
+                            tool_references: [],
+                        },
+                    },
+                },
+            ]),
+        ]);
+        const session = await AgentSession.create({
+            thread_id: `thread-${randomUUID()}`,
+            session_id,
+            model: "scripted-patch-demo",
+            provider,
+            journal,
+            tool_definitions: registry.definitions(),
+        });
+        const outcome = await session.runWithTools(
+            "Demonstrate a transactional patch",
+            (call, options) =>
+                registry.execute(call, {
+                    workspace_root,
+                    signal: options.signal,
+                    emit: options.emit,
+                }),
+            { max_tool_rounds: 1 },
+        );
+        if (
+            outcome.type !== "final" ||
+            (await readFile(path.join(workspace_root, "added.txt"), "utf8")) !== "added\n" ||
+            (await readFile(path.join(workspace_root, "update.txt"), "utf8")) !== "after\n" ||
+            (await readFile(path.join(workspace_root, "delete.txt"), "utf8").catch(() => null)) !==
+                null
+        ) {
+            throw new Error("patch demo verification failed");
+        }
+        const file_change = journal.events.find(
+            (event) => event.type === "item.completed" && event.item.type === "file_change",
+        );
+        if (
+            file_change?.type !== "item.completed" ||
+            file_change.item.type !== "file_change" ||
+            file_change.item.changes.length !== 3
+        ) {
+            throw new Error("patch demo did not persist one three-file change event");
+        }
+        const content = outcome.result.response.content ?? "";
+        await session.complete({ result: content });
+        return { content, session_id };
+    } finally {
+        await rm(fixture_root, { force: true, recursive: true });
+    }
+}
+
 async function runOfflineAgentDemo(prompt: string): Promise<AgentDemoResult> {
     const session_id = `demo-${randomUUID()}`;
     const journal = await SessionEventStore.open({
@@ -427,6 +545,7 @@ export interface CliDependencies {
         args: readonly string[],
     ) => Promise<AgentDemoResult>;
     runAgentWriteDemo?: (mode: WriteDemoMode) => Promise<AgentDemoResult>;
+    runAgentPatchDemo?: () => Promise<AgentDemoResult>;
 }
 
 const defaultDependencies: CliDependencies = {
@@ -439,6 +558,7 @@ const defaultDependencies: CliDependencies = {
     runAgentToolsDemo: runOfflineToolsDemo,
     runAgentCommandDemo: runOfflineCommandDemo,
     runAgentWriteDemo: runOfflineWriteDemo,
+    runAgentPatchDemo: runOfflinePatchDemo,
 };
 
 export async function runCli(
@@ -640,6 +760,17 @@ export async function runCli(
             }
             try {
                 const result = await (dependencies.runAgentWriteDemo ?? runOfflineWriteDemo)(mode);
+                io.stdout(result.content);
+                io.stdout(`Session: ${result.session_id}`);
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
+        if (positionals[0] === "agent-patch-demo" && positionals.length === 1) {
+            try {
+                const result = await (dependencies.runAgentPatchDemo ?? runOfflinePatchDemo)();
                 io.stdout(result.content);
                 io.stdout(`Session: ${result.session_id}`);
                 return 0;

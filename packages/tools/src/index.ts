@@ -1,3 +1,5 @@
+export * from "./apply-patch.js";
+export * from "./apply-patch-tool.js";
 export * from "./command-tool.js";
 export * from "./read-tools.js";
 export * from "./registry.js";
