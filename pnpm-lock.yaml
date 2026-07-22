@@ -35,6 +35,9 @@ importers:
       '@ctvodejs/safety':
         specifier: workspace:*
         version: link:../../packages/safety
+      '@ctvodejs/session-store':
+        specifier: workspace:*
+        version: link:../../packages/session-store
 
   packages/config:
     dependencies:
@@ -63,6 +66,12 @@ importers:
   packages/llm: {}
 
   packages/safety: {}
+
+  packages/session-store:
+    dependencies:
+      '@ctvodejs/exec-events':
+        specifier: workspace:*
+        version: link:../exec-events
 
 packages:
 

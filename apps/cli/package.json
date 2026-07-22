@@ -16,6 +16,7 @@
         "@ctvodejs/config": "workspace:*",
         "@ctvodejs/exec-events": "workspace:*",
         "@ctvodejs/llm": "workspace:*",
-        "@ctvodejs/safety": "workspace:*"
+        "@ctvodejs/safety": "workspace:*",
+        "@ctvodejs/session-store": "workspace:*"
     }
 }

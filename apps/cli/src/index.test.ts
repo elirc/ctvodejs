@@ -107,4 +107,31 @@ describe("runCli", () => {
             { outcome: "needs_approval", reason: "review this command", risk: "unknown" },
         ]);
     });
+
+    it("lists and inspects sessions through read-only dependencies", async () => {
+        const capture = captureIo();
+        const manifest = {
+            schema_version: 1 as const,
+            generation: 4,
+            session_id: "session-1",
+            status: "completed" as const,
+            event_count: 4,
+            turn_count: 1,
+            log_size_bytes: 100,
+            created_at: "2026-01-01T00:00:00.000Z",
+            updated_at: "2026-01-01T00:01:00.000Z",
+        };
+        const listSessions = vi.fn().mockResolvedValue([manifest]);
+        const readSessionManifest = vi.fn().mockResolvedValue(manifest);
+        const dependencies = { loadConfig: vi.fn(), listSessions, readSessionManifest };
+
+        expect(await runCli(["session-list", "workspace"], capture.io, dependencies)).toBe(0);
+        expect(
+            await runCli(["session-inspect", "session-1", "workspace"], capture.io, dependencies),
+        ).toBe(0);
+        expect(listSessions).toHaveBeenCalledWith("workspace");
+        expect(readSessionManifest).toHaveBeenCalledWith("workspace", "session-1");
+        expect(capture.stderr).toEqual([]);
+        expect(capture.stdout).toHaveLength(2);
+    });
 });
