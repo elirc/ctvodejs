@@ -13,6 +13,7 @@ import {
     textMessage,
 } from "@ctvodejs/llm";
 import { DefaultCommandPolicy, type CommandPolicy } from "@ctvodejs/safety";
+import { listSessions, readSessionManifest, type SessionManifest } from "@ctvodejs/session-store";
 
 const version = "0.1.0";
 const helpText = `ctvodejs ${version}
@@ -25,6 +26,8 @@ Usage:
   ctvodejs llm-demo
   ctvodejs provider-check <openai|openrouter>
   ctvodejs exec-policy <program> [args...]
+  ctvodejs session-list [workspace]
+  ctvodejs session-inspect <session-id> [workspace]
 
 Commands:
   event-demo  Emit a minimal thread lifecycle as newline-delimited JSON.
@@ -32,6 +35,8 @@ Commands:
   llm-demo  Exercise provider-neutral streaming without external credentials.
   provider-check  Validate provider credentials locally without making a request.
   exec-policy  Inspect a command policy decision without executing the command.
+  session-list  List persisted sessions without modifying them.
+  session-inspect  Print one persisted session manifest without modifying it.
 `;
 
 export interface CliIo {
@@ -48,12 +53,16 @@ export interface CliDependencies {
     loadConfig: typeof loadConfig;
     environment?: NodeJS.ProcessEnv;
     commandPolicy?: CommandPolicy;
+    listSessions?: (workspace_root: string) => Promise<SessionManifest[]>;
+    readSessionManifest?: (workspace_root: string, session_id: string) => Promise<SessionManifest>;
 }
 
 const defaultDependencies: CliDependencies = {
     loadConfig,
     environment: process.env,
     commandPolicy: new DefaultCommandPolicy(),
+    listSessions,
+    readSessionManifest,
 };
 
 export async function runCli(
@@ -160,6 +169,42 @@ export async function runCli(
             });
             io.stdout(JSON.stringify(decision));
             return 0;
+        }
+        if (positionals[0] === "session-list" && positionals.length <= 2) {
+            try {
+                const sessions = await (dependencies.listSessions ?? listSessions)(
+                    positionals[1] ?? process.cwd(),
+                );
+                for (const session of sessions) {
+                    io.stdout(JSON.stringify(session));
+                }
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
+        if (
+            positionals[0] === "session-inspect" &&
+            positionals.length >= 2 &&
+            positionals.length <= 3
+        ) {
+            const session_id = positionals[1];
+            if (session_id === undefined) {
+                io.stderr("session-inspect requires a session id.");
+                return 2;
+            }
+            try {
+                const manifest = await (dependencies.readSessionManifest ?? readSessionManifest)(
+                    positionals[2] ?? process.cwd(),
+                    session_id,
+                );
+                io.stdout(JSON.stringify(manifest, null, 2));
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
         }
         io.stderr(`Unknown command: ${positionals.join(" ")}`);
         return 2;
