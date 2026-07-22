@@ -75,6 +75,20 @@ best-effort `notifications/cancelled`; late responses to retired IDs are
 ignored. Close rejects pending requests, closes stdin, waits for graceful exit,
 then terminates the process tree if necessary.
 
+## Configured provider lifecycle
+
+`McpConnectionManager` turns validated `[mcp]` configuration into lazy,
+named connections. Concurrent calls for the same provider share one startup;
+different providers consume the global connection limit. A connection enters
+the shared map before startup only as an internal promise and becomes
+observable as ready after initialize and tool discovery both succeed.
+
+Failed startup is removed from the map so a later call can retry. Disconnect
+removes admission first and then closes the client. Manager close changes the
+manager state before draining every starting or ready connection, so no new
+work can race into shutdown. Status snapshots expose only provider name,
+enabled state, transport kind, and lifecycle state—never environment data.
+
 ## Tool behavior
 
 - `tools/list` follows opaque `nextCursor` values and rejects repeated cursors
@@ -105,6 +119,7 @@ Approval is not cached. Advertising a remote tool never implies authorization.
 ```powershell
 pnpm --filter ctvodejs start -- mcp-demo
 pnpm --filter ctvodejs start -- mcp-stdio-demo
+pnpm --filter ctvodejs start -- mcp-server-check local-tools ./vtcode.toml
 pnpm --filter ctvodejs start -- agent-mcp-demo
 ```
 
@@ -134,6 +149,8 @@ transcript test. Ask these questions at each boundary:
 - Why are process lifecycle state and pending request IDs two separate state
   machines?
 - Which checks must finish before `spawn`, and why does their order matter?
+- Why is a startup promise cached before a ready client, and which failure path
+  removes it?
 - Can any decision other than `allow` reach `client.callTool`?
 - Do permission events persist before remote authority is exercised?
 

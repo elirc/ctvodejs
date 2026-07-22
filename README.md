@@ -18,6 +18,7 @@ pnpm --filter ctvodejs start -- config-check ./vtcode.toml
 pnpm --filter ctvodejs start -- llm-demo
 pnpm --filter ctvodejs start -- mcp-demo
 pnpm --filter ctvodejs start -- mcp-stdio-demo
+pnpm --filter ctvodejs start -- mcp-server-check <name> [vtcode.toml]
 pnpm --filter ctvodejs start -- provider-check openai
 pnpm --filter ctvodejs start -- provider-check anthropic
 pnpm --filter ctvodejs start -- exec-policy git status
