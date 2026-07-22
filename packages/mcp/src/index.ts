@@ -1,3 +1,4 @@
+export * from "./catalog.js";
 export * from "./client.js";
 export * from "./connection-manager.js";
 export * from "./conversion.js";

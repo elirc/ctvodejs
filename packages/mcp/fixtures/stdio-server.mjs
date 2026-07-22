@@ -61,11 +61,17 @@ function handleRequest(message) {
     }
 
     if (message.method === "initialize") {
-        respond(message.id, {
-            protocolVersion: "2025-11-25",
-            capabilities: { tools: { listChanged: true } },
-            serverInfo: { name: "ctvodejs-stdio-fixture", version: "1.0.0" },
-        });
+        const initialize = () =>
+            respond(message.id, {
+                protocolVersion: "2025-11-25",
+                capabilities: { tools: { listChanged: true } },
+                serverInfo: { name: "ctvodejs-stdio-fixture", version: "1.0.0" },
+            });
+        if (mode === "slow-initialize") {
+            setTimeout(initialize, 500);
+        } else {
+            initialize();
+        }
         return;
     }
     if (message.method === "tools/list") {

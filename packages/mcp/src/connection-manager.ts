@@ -39,6 +39,10 @@ export interface McpConnectionManagerOptions {
     create_transport?: typeof createStdioMcpTransport;
 }
 
+export interface McpConnectOptions {
+    signal?: AbortSignal;
+}
+
 type ManagerState = "closed" | "closing" | "open";
 
 interface ConnectionEntry {
@@ -80,8 +84,11 @@ export class McpConnectionManager {
         }
     }
 
-    async connect(name: string): Promise<ConfiguredMcpConnection> {
+    async connect(name: string, options: McpConnectOptions = {}): Promise<ConfiguredMcpConnection> {
         this.#requireOpen();
+        if (options.signal?.aborted) {
+            throw new McpConnectionManagerError("state", `MCP provider startup cancelled: ${name}`);
+        }
         if (!this.#config.enabled) {
             throw new McpConnectionManagerError("disabled", "MCP is disabled by configuration");
         }
@@ -117,7 +124,7 @@ export class McpConnectionManager {
             promise: Promise.resolve(undefined as never),
             ready: false,
         };
-        entry.promise = this.#start(provider).then((connection) => {
+        entry.promise = this.#start(provider, options).then((connection) => {
             entry.ready = true;
             return connection;
         });
@@ -178,7 +185,10 @@ export class McpConnectionManager {
         return this.#close_promise;
     }
 
-    async #start(provider: McpStdioProviderConfig): Promise<ConfiguredMcpConnection> {
+    async #start(
+        provider: McpStdioProviderConfig,
+        options: McpConnectOptions,
+    ): Promise<ConfiguredMcpConnection> {
         let transport: StdioMcpTransport | undefined;
         try {
             const transport_options: StdioMcpTransportFactoryOptions = {
@@ -203,13 +213,14 @@ export class McpConnectionManager {
                 request_timeout_ms: this.#config.request_timeout_seconds * 1_000,
             });
             await client.initialize({
+                signal: options.signal,
                 timeout_ms:
                     provider.startup_timeout_ms ??
                     (this.#config.startup_timeout_seconds === undefined
                         ? undefined
                         : this.#config.startup_timeout_seconds * 1_000),
             });
-            const tools = await client.listTools();
+            const tools = await client.listTools({ signal: options.signal });
             return { client, tools: structuredClone(tools) };
         } catch (error) {
             await transport?.close().catch(() => undefined);
