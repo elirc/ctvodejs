@@ -16,6 +16,7 @@ pnpm check
 pnpm --filter ctvodejs start -- event-demo
 pnpm --filter ctvodejs start -- config-check ./vtcode.toml
 pnpm --filter ctvodejs start -- llm-demo
+pnpm --filter ctvodejs start -- provider-check openai
 ```
 
 The demo command emits JSON lifecycle events using the same wire names as
