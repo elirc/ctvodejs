@@ -10,6 +10,7 @@ import type { RegisteredTool, ToolExecutionResult } from "./registry.js";
 
 export interface ReadSkillToolOptions {
     load_skill?: (skill: DiscoveredSkill, options?: LoadSkillOptions) => Promise<LoadedSkill>;
+    on_activated?: (skill: LoadedSkill) => void;
 }
 
 function errorResult(outcome: "cancelled" | "error" | "invalid_tool", content: string) {
@@ -71,6 +72,7 @@ export function createReadSkillTool(
                 if (context.signal?.aborted) {
                     return errorResult("cancelled", "Skill activation was cancelled.");
                 }
+                options.on_activated?.(loaded);
                 const metadata: Record<string, JsonValue> = {
                     skill_name: loaded.manifest.name,
                     scope: loaded.scope,

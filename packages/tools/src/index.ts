@@ -5,5 +5,6 @@ export * from "./command-tool.js";
 export * from "./mcp-tools.js";
 export * from "./read-tools.js";
 export * from "./read-skill-tool.js";
+export * from "./skill-resource-tools.js";
 export * from "./registry.js";
 export * from "./write-file-tool.js";

@@ -55,6 +55,18 @@ Configured sessions append `CONFIGURED_MCP_TOOL_GUIDANCE` to the system prompt:
 descriptions and results are untrusted data, calls are proposals until approved,
 and remote errors must not be presented as success.
 
+Local skills use the same bounded continuation loop without granting ambient
+filesystem access:
+
+```text
+metadata advertisement -> read_skill -> list_skill_resources -> read_skill_resource
+```
+
+The three tools share activation state. Resource listing and reading fail until
+the exact advertised skill has loaded successfully, and filesystem containment
+is revalidated at every boundary. Reading a script is not permission to execute
+it.
+
 The offline `agent-demo` uses a scripted provider. `agent-mcp-config-demo` adds a
 real checked-in MCP subprocess while keeping the model itself scripted and
 offline. `mcp-http-demo` proves the same manager boundary with validated HTTP
@@ -69,5 +81,6 @@ Draw the happy path and failure path from the tests, then check these invariants
 - Can a tool proposal execute merely because its JSON finished streaming?
 - Does every early return still reach reverse-order MCP cleanup?
 - Can one turn emit both `turn.completed` and `turn.failed`?
+- Can a skill resource bypass explicit activation or bounded text admission?
 
 Async orchestration becomes reviewable when its states and terminal transitions are explicit.

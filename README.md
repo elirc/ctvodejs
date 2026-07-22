@@ -49,7 +49,7 @@ VTCode's authoritative `ThreadEvent` contract.
 - `packages/config` owns layered configuration loading and runtime validation.
 - `packages/llm` owns provider-neutral requests, streams, responses, and errors.
 - `packages/mcp` owns the MCP lifecycle, remote tool protocol, and policy-gated stdio and Streamable HTTP transports.
-- `packages/skills` discovers, safely advertises, and explicitly activates local Agent Skills.
+- `packages/skills` discovers, safely advertises, explicitly activates, and reads bounded resources from local Agent Skills.
 - `packages/safety` owns policy decisions and canonical workspace containment.
 - `packages/exec` owns cancellable, policy-gated process execution.
 - `packages/session-store` owns append-only session events and rebuildable indexes.
