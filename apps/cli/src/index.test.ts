@@ -171,4 +171,37 @@ describe("runCli", () => {
             "Session: tools-demo-1",
         ]);
     });
+
+    it("runs the approval command demo through an injected dry-run boundary", async () => {
+        const capture = captureIo();
+        const runAgentCommandDemo = vi.fn().mockResolvedValue({
+            content: "Command execution deny.",
+            session_id: "command-demo-1",
+        });
+
+        expect(
+            await runCli(["agent-command-demo", "deny", "custom-tool", "run"], capture.io, {
+                loadConfig: vi.fn(),
+                runAgentCommandDemo,
+            }),
+        ).toBe(0);
+        expect(runAgentCommandDemo).toHaveBeenCalledWith("deny", "custom-tool", ["run"]);
+        expect(capture.stdout).toEqual(["Command execution deny.", "Session: command-demo-1"]);
+    });
+
+    it("rejects an invalid command demo decision before invoking dependencies", async () => {
+        const capture = captureIo();
+        const runAgentCommandDemo = vi.fn();
+
+        expect(
+            await runCli(["agent-command-demo", "maybe", "custom-tool"], capture.io, {
+                loadConfig: vi.fn(),
+                runAgentCommandDemo,
+            }),
+        ).toBe(2);
+        expect(runAgentCommandDemo).not.toHaveBeenCalled();
+        expect(capture.stderr).toEqual([
+            "Usage: ctvodejs agent-command-demo <allow|deny> <program> [args...]",
+        ]);
+    });
 });

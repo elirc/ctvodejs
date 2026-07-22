@@ -275,6 +275,38 @@ describe("AgentSession", () => {
         ]);
     });
 
+    it("persists resolver lifecycle events inside the linked tool output", async () => {
+        const provider = new ScriptedProvider([
+            { event: { type: "tool_call.started", call_id: "call-1", name: "execute_command" } },
+            { event: { type: "tool_call.delta", call_id: "call-1", delta: '{"program":"rg"}' } },
+            { event: { type: "done", response: response({ finish_reason: "tool_calls" }) } },
+        ]);
+        const journal = new MemoryEventJournal();
+        const session = await createSession(provider, journal);
+        await session.runTurn("run it");
+
+        await session.resolvePendingToolCalls(async (_call, options) => {
+            await options.emit({
+                type: "permission.requested",
+                tool_name: "execute_command",
+            });
+            await options.emit({
+                type: "permission.resolved",
+                tool_name: "execute_command",
+                decision: "allow",
+                wait_ms: 3,
+            });
+            return { content: "done", is_error: false, outcome: "success" };
+        });
+
+        expect(journal.events.slice(-4).map((event) => event.type)).toEqual([
+            "item.started",
+            "permission.requested",
+            "permission.resolved",
+            "item.completed",
+        ]);
+    });
+
     it("runs a bounded model-tool-model continuation with advertised definitions", async () => {
         const provider = new QueueProvider([
             [

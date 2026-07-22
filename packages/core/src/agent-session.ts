@@ -56,12 +56,19 @@ export interface TurnResult {
 export interface ToolResolution {
     content: string;
     is_error: boolean;
-    outcome: "cancelled" | "error" | "invalid_tool" | "success";
+    outcome:
+        | "cancelled"
+        | "error"
+        | "followup"
+        | "invalid_tool"
+        | "permission_cancelled"
+        | "permission_rejected"
+        | "success";
 }
 
 export type PendingToolResolver = (
     call: ToolCall,
-    options: { signal?: AbortSignal },
+    options: { signal?: AbortSignal; emit: (event: ThreadEvent) => Promise<void> },
 ) => Promise<ToolResolution>;
 
 export interface ResolvedToolCall {
@@ -199,7 +206,10 @@ export class AgentSession {
             });
             let result: ToolResolution;
             try {
-                result = await resolver(call, { signal: options.signal });
+                result = await resolver(call, {
+                    signal: options.signal,
+                    emit: async (event) => await this.#emit(event),
+                });
             } catch (error) {
                 result = {
                     content: error instanceof Error ? error.message : String(error),

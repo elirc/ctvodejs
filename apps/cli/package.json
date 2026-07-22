@@ -15,6 +15,7 @@
     "dependencies": {
         "@ctvodejs/config": "workspace:*",
         "@ctvodejs/core": "workspace:*",
+        "@ctvodejs/exec": "workspace:*",
         "@ctvodejs/exec-events": "workspace:*",
         "@ctvodejs/llm": "workspace:*",
         "@ctvodejs/safety": "workspace:*",

@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 
 import { loadConfig } from "@ctvodejs/config";
 import { AgentSession } from "@ctvodejs/core";
+import { DryRunCommandExecutor } from "@ctvodejs/exec";
 import { serializeThreadEvent, type ThreadEvent } from "@ctvodejs/exec-events";
 import {
     createOpenAIProvider,
@@ -22,7 +23,7 @@ import {
     SessionEventStore,
     type SessionManifest,
 } from "@ctvodejs/session-store";
-import { createReadOnlyToolRegistry } from "@ctvodejs/tools";
+import { createCommandTool, createReadOnlyToolRegistry } from "@ctvodejs/tools";
 
 const version = "0.1.0";
 const helpText = `ctvodejs ${version}
@@ -39,6 +40,7 @@ Usage:
   ctvodejs session-inspect <session-id> [workspace]
   ctvodejs agent-demo [prompt...]
   ctvodejs agent-tools-demo [path]
+  ctvodejs agent-command-demo <allow|deny> <program> [args...]
 
 Commands:
   event-demo  Emit a minimal thread lifecycle as newline-delimited JSON.
@@ -50,12 +52,15 @@ Commands:
   session-inspect  Print one persisted session manifest without modifying it.
   agent-demo  Run one offline scripted agent turn and persist its lifecycle.
   agent-tools-demo  Run an offline, workspace-contained read-tool continuation.
+  agent-command-demo  Exercise approval-gated command flow with a dry-run executor.
 `;
 
 export interface AgentDemoResult {
     content: string;
     session_id: string;
 }
+
+export type CommandDemoDecision = "allow" | "deny";
 
 function queuedProvider(providers: readonly ScriptedProvider[]): LLMProvider {
     let request_index = 0;
@@ -130,7 +135,11 @@ async function runOfflineToolsDemo(requested_path: string): Promise<AgentDemoRes
     const outcome = await session.runWithTools(
         `Read ${requested_path}`,
         (call, options) =>
-            registry.execute(call, { workspace_root: process.cwd(), signal: options.signal }),
+            registry.execute(call, {
+                workspace_root: process.cwd(),
+                signal: options.signal,
+                emit: options.emit,
+            }),
         { max_tool_rounds: 1 },
     );
     if (outcome.type !== "final") {
@@ -138,6 +147,97 @@ async function runOfflineToolsDemo(requested_path: string): Promise<AgentDemoRes
     }
     await session.complete({ result: outcome.result.response.content, durable: true });
     return { content: outcome.result.response.content ?? "", session_id };
+}
+
+async function runOfflineCommandDemo(
+    decision: CommandDemoDecision,
+    program: string,
+    args: readonly string[],
+): Promise<AgentDemoResult> {
+    const workspace_root = process.cwd();
+    const session_id = `command-demo-${randomUUID()}`;
+    const policy = new DefaultCommandPolicy();
+    const executor = new DryRunCommandExecutor({ workspace_root, policy });
+    const registry = createReadOnlyToolRegistry().register(
+        createCommandTool({
+            executor,
+            policy,
+            request_approval: async () => decision,
+        }),
+    );
+    const journal = await SessionEventStore.open({ workspace_root, session_id });
+    const provider = queuedProvider([
+        new ScriptedProvider([
+            {
+                event: {
+                    type: "tool_call.started",
+                    call_id: "call-command",
+                    name: "execute_command",
+                },
+            },
+            {
+                event: {
+                    type: "tool_call.delta",
+                    call_id: "call-command",
+                    delta: JSON.stringify({ program, args, cwd: "." }),
+                },
+            },
+            {
+                event: {
+                    type: "done",
+                    response: {
+                        model: "scripted-command-demo",
+                        finish_reason: "tool_calls",
+                        tool_references: [],
+                    },
+                },
+            },
+        ]),
+        new ScriptedProvider([
+            {
+                event: {
+                    type: "text.delta",
+                    delta: `Dry-run command approved: ${program}`,
+                },
+            },
+            {
+                event: {
+                    type: "done",
+                    response: {
+                        model: "scripted-command-demo",
+                        finish_reason: "stop",
+                        tool_references: [],
+                    },
+                },
+            },
+        ]),
+    ]);
+    const session = await AgentSession.create({
+        thread_id: `thread-${randomUUID()}`,
+        session_id,
+        model: "scripted-command-demo",
+        provider,
+        journal,
+        tool_definitions: registry.definitions(),
+    });
+    const outcome = await session.runWithTools(
+        `Dry-run ${program}`,
+        (call, options) =>
+            registry.execute(call, {
+                workspace_root,
+                signal: options.signal,
+                emit: options.emit,
+            }),
+        { max_tool_rounds: 1 },
+    );
+    const content =
+        outcome.type === "final"
+            ? (outcome.result.response.content ?? "")
+            : outcome.type === "tool_error"
+              ? (outcome.results.at(-1)?.result.content ?? "Command tool stopped.")
+              : "Command tool reached its round limit.";
+    await session.complete({ result: content, durable: true });
+    return { content, session_id };
 }
 
 async function runOfflineAgentDemo(prompt: string): Promise<AgentDemoResult> {
@@ -190,6 +290,11 @@ export interface CliDependencies {
     readSessionManifest?: (workspace_root: string, session_id: string) => Promise<SessionManifest>;
     runAgentDemo?: (prompt: string) => Promise<AgentDemoResult>;
     runAgentToolsDemo?: (path: string) => Promise<AgentDemoResult>;
+    runAgentCommandDemo?: (
+        decision: CommandDemoDecision,
+        program: string,
+        args: readonly string[],
+    ) => Promise<AgentDemoResult>;
 }
 
 const defaultDependencies: CliDependencies = {
@@ -200,6 +305,7 @@ const defaultDependencies: CliDependencies = {
     readSessionManifest,
     runAgentDemo: runOfflineAgentDemo,
     runAgentToolsDemo: runOfflineToolsDemo,
+    runAgentCommandDemo: runOfflineCommandDemo,
 };
 
 export async function runCli(
@@ -360,6 +466,27 @@ export async function runCli(
             try {
                 const result = await (dependencies.runAgentToolsDemo ?? runOfflineToolsDemo)(
                     requested_path,
+                );
+                io.stdout(result.content);
+                io.stdout(`Session: ${result.session_id}`);
+                return 0;
+            } catch (error) {
+                io.stderr(error instanceof Error ? error.message : String(error));
+                return 1;
+            }
+        }
+        if (positionals[0] === "agent-command-demo") {
+            const decision = positionals[1];
+            const program = positionals[2];
+            if ((decision !== "allow" && decision !== "deny") || program === undefined) {
+                io.stderr("Usage: ctvodejs agent-command-demo <allow|deny> <program> [args...]");
+                return 2;
+            }
+            try {
+                const result = await (dependencies.runAgentCommandDemo ?? runOfflineCommandDemo)(
+                    decision,
+                    program,
+                    positionals.slice(3),
                 );
                 io.stdout(result.content);
                 io.stdout(`Session: ${result.session_id}`);

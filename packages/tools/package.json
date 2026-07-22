@@ -17,6 +17,8 @@
         "typecheck": "tsc --project tsconfig.json"
     },
     "dependencies": {
+        "@ctvodejs/exec": "workspace:*",
+        "@ctvodejs/exec-events": "workspace:*",
         "@ctvodejs/llm": "workspace:*",
         "@ctvodejs/safety": "workspace:*"
     }

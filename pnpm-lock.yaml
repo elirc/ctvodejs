@@ -29,6 +29,9 @@ importers:
       '@ctvodejs/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@ctvodejs/exec':
+        specifier: workspace:*
+        version: link:../../packages/exec
       '@ctvodejs/exec-events':
         specifier: workspace:*
         version: link:../../packages/exec-events
@@ -93,6 +96,12 @@ importers:
 
   packages/tools:
     dependencies:
+      '@ctvodejs/exec':
+        specifier: workspace:*
+        version: link:../exec
+      '@ctvodejs/exec-events':
+        specifier: workspace:*
+        version: link:../exec-events
       '@ctvodejs/llm':
         specifier: workspace:*
         version: link:../llm
