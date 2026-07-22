@@ -17,6 +17,7 @@ import {
     type RunTurnOptions,
     type ToolLoopOutcome,
 } from "./agent-session.js";
+import { CONFIGURED_MCP_TOOL_GUIDANCE } from "./tool-guidance.js";
 
 export interface ConfiguredMcpAgentSessionOptions {
     agent: Omit<AgentSessionOptions, "tool_definitions">;
@@ -100,6 +101,9 @@ export async function runConfiguredMcpAgentSession(
         });
         session = await AgentSession.create({
             ...dependencies.agent,
+            system_prompt: [dependencies.agent.system_prompt, CONFIGURED_MCP_TOOL_GUIDANCE]
+                .filter((part): part is string => part !== undefined && part.trim() !== "")
+                .join("\n\n"),
             tool_definitions: registry.definitions(),
         });
         const outcome = await session.runWithTools(
