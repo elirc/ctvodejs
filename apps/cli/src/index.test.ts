@@ -204,4 +204,53 @@ describe("runCli", () => {
             "Usage: ctvodejs agent-command-demo <allow|deny> <program> [args...]",
         ]);
     });
+
+    it("runs each disposable file-write demo through an injected boundary", async () => {
+        const runAgentWriteDemo = vi.fn().mockImplementation(async (mode: string) => ({
+            content: `write ${mode}`,
+            session_id: `write-${mode}`,
+        }));
+
+        for (const mode of ["create", "replace", "deny"] as const) {
+            const capture = captureIo();
+            expect(
+                await runCli(["agent-write-demo", mode], capture.io, {
+                    loadConfig: vi.fn(),
+                    runAgentWriteDemo,
+                }),
+            ).toBe(0);
+            expect(capture.stdout).toEqual([`write ${mode}`, `Session: write-${mode}`]);
+        }
+        expect(runAgentWriteDemo.mock.calls).toEqual([["create"], ["replace"], ["deny"]]);
+    });
+
+    it.each(["create", "replace", "deny"] as const)(
+        "runs and verifies the real disposable %s workflow",
+        async (mode) => {
+            const capture = captureIo();
+
+            expect(
+                await runCli(["agent-write-demo", mode], capture.io, {
+                    loadConfig: vi.fn(),
+                }),
+            ).toBe(0);
+            expect(capture.stderr).toEqual([]);
+            expect(capture.stdout[0]).toContain(`File write ${mode}`);
+            expect(capture.stdout[1]).toMatch(/^Session: write-demo-/);
+        },
+    );
+
+    it("rejects an invalid file-write demo mode", async () => {
+        const capture = captureIo();
+        const runAgentWriteDemo = vi.fn();
+
+        expect(
+            await runCli(["agent-write-demo", "delete"], capture.io, {
+                loadConfig: vi.fn(),
+                runAgentWriteDemo,
+            }),
+        ).toBe(2);
+        expect(runAgentWriteDemo).not.toHaveBeenCalled();
+        expect(capture.stderr).toEqual(["Usage: ctvodejs agent-write-demo <create|replace|deny>"]);
+    });
 });
