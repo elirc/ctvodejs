@@ -29,6 +29,19 @@ export interface LoadedSkill extends DiscoveredSkill {
     instructions: string;
 }
 
+export type SkillResourceKind = "asset" | "reference" | "script";
+
+export interface SkillResource {
+    /** POSIX-style path relative to the skill directory. */
+    resource_path: string;
+    kind: SkillResourceKind;
+    size_bytes: number;
+}
+
+export type LoadedSkillResource =
+    | (SkillResource & { encoding: "utf8"; content: string })
+    | (SkillResource & { encoding: "binary" });
+
 export type SkillDiagnosticCode =
     | "duplicate_name"
     | "invalid_manifest"
