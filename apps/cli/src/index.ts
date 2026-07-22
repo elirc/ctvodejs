@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 
 import { loadConfig } from "@ctvodejs/config";
 import { serializeThreadEvent, type ThreadEvent } from "@ctvodejs/exec-events";
+import { generate, ScriptedProvider, textMessage } from "@ctvodejs/llm";
 
 const version = "0.1.0";
 const helpText = `ctvodejs ${version}
@@ -14,10 +15,12 @@ Usage:
   ctvodejs --version
   ctvodejs event-demo
   ctvodejs config-check [path]
+  ctvodejs llm-demo
 
 Commands:
   event-demo  Emit a minimal thread lifecycle as newline-delimited JSON.
   config-check  Validate layered configuration without displaying secrets.
+  llm-demo  Exercise provider-neutral streaming without external credentials.
 `;
 
 export interface CliIo {
@@ -80,6 +83,28 @@ export async function runCli(
                 io.stderr(error instanceof Error ? error.message : String(error));
                 return 1;
             }
+        }
+        if (positionals[0] === "llm-demo" && positionals.length === 1) {
+            const provider = new ScriptedProvider([
+                { event: { type: "text.delta", delta: "Provider-neutral " } },
+                { event: { type: "text.delta", delta: "streaming works." } },
+                {
+                    event: {
+                        type: "done",
+                        response: {
+                            model: "scripted-demo",
+                            finish_reason: "stop",
+                            tool_references: [],
+                        },
+                    },
+                },
+            ]);
+            const response = await generate(provider, {
+                model: "scripted-demo",
+                messages: [textMessage("user", "Run the offline demo")],
+            });
+            io.stdout(response.content ?? "");
+            return 0;
         }
         io.stderr(`Unknown command: ${positionals.join(" ")}`);
         return 2;
