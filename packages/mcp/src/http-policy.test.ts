@@ -44,6 +44,18 @@ describe("MCP HTTP endpoint policy", () => {
     ])("rejects ambiguous or leak-prone endpoint syntax: %s", (endpoint) => {
         expect(() => resolveMcpHttpEndpoint(endpoint)).toThrow();
     });
+
+    it("does not retain an invalid endpoint as an error cause", () => {
+        let captured: unknown;
+        try {
+            resolveMcpHttpEndpoint("https://query-secret.example.test:invalid/mcp");
+        } catch (error) {
+            captured = error;
+        }
+        expect(captured).toBeInstanceOf(TypeError);
+        expect((captured as Error).cause).toBeUndefined();
+        expect(String(captured)).not.toContain("query-secret");
+    });
 });
 
 describe("MCP HTTP header policy", () => {
@@ -86,6 +98,7 @@ describe("MCP HTTP header policy", () => {
             captured = error;
         }
         expect(captured).toBeInstanceOf(TypeError);
+        expect((captured as Error).cause).toBeUndefined();
         expect(String(captured)).not.toContain(secret);
     });
 });

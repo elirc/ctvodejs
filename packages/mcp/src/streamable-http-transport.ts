@@ -209,7 +209,6 @@ function abortableDelay(milliseconds: number, signal: AbortSignal): Promise<void
             resolve();
         };
         const timeout = setTimeout(finish, milliseconds);
-        timeout.unref();
         const abort = () => {
             clearTimeout(timeout);
             signal.removeEventListener("abort", abort);

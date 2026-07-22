@@ -38,8 +38,8 @@ export function resolveMcpHttpEndpoint(endpoint: string, policy: McpHttpEndpoint
     let url: URL;
     try {
         url = new URL(endpoint);
-    } catch (error) {
-        throw new TypeError("MCP HTTP endpoint must be an absolute URL", { cause: error });
+    } catch {
+        throw new TypeError("MCP HTTP endpoint must be an absolute URL");
     }
 
     if (url.username !== "" || url.password !== "") {
@@ -68,8 +68,8 @@ function checkedHeader(name: string, value: string): readonly [string, string] {
         const normalized_value = candidate.get(name);
         if (normalized_value === null) throw new TypeError("header was not retained");
         return [name, normalized_value];
-    } catch (error) {
-        throw new TypeError(`MCP HTTP header is invalid: ${name}`, { cause: error });
+    } catch {
+        throw new TypeError(`MCP HTTP header is invalid: ${name}`);
     }
 }
 
