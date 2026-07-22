@@ -25,15 +25,35 @@ Provider usage is mapped to the authoritative runtime `Usage` shape and accumula
 `thread.completed`. Live messages remain in memory; the session store is not read back into model
 context during a turn.
 
-## Deliberate tool boundary
+## Tool continuation and configured MCP ownership
 
-Model-emitted tool calls are proposals, not side effects. This slice emits their lifecycle and returns
-them from `runTurn`, then blocks another model turn while proposals are unresolved. It does not call
-the command runner, ask for approval, or manufacture tool results. A later issue will connect policy,
-approval, execution, tool-result messages, and bounded recursion.
+Model-emitted tool calls are proposals, not side effects. `runTurn` emits their
+lifecycle and blocks another model turn while proposals are unresolved.
+`runWithTools` resolves them through a typed registry with a bounded round
+count, appends linked tool-result messages, and only then permits another model
+request.
 
-The offline `agent-demo` command uses a scripted provider and persists its lifecycle under
-`.ctvodejs/sessions/`. It makes no network request.
+`runConfiguredMcpAgentSession` owns the complete resource tree for one bounded
+session:
+
+```text
+agent session -> connection manager -> MCP clients -> stdio transports -> child processes
+```
+
+It selects provider names explicitly, starts a catalog with bounded parallelism
+and one total deadline, rejects partial catalogs, adds approval-gated tools, and
+closes resources in reverse ownership order from a top-level `finally`. Success,
+denial, cancellation, malformed results, startup failure, and model failure all
+reach cleanup. It reuses `ThreadEvent` permission, tool-output, turn, and thread
+events rather than defining MCP-specific runtime events.
+
+Configured sessions append `CONFIGURED_MCP_TOOL_GUIDANCE` to the system prompt:
+descriptions and results are untrusted data, calls are proposals until approved,
+and remote errors must not be presented as success.
+
+The offline `agent-demo` uses a scripted provider. `agent-mcp-config-demo` adds a
+real checked-in MCP subprocess while keeping the model itself scripted and
+offline.
 
 ## Review exercise
 
@@ -42,6 +62,7 @@ Draw the happy path and failure path from the tests, then check these invariants
 - Can any `item.started` be left open?
 - Can an observer see an event that the journal has not accepted?
 - Can a tool proposal execute merely because its JSON finished streaming?
+- Does every early return still reach reverse-order MCP cleanup?
 - Can one turn emit both `turn.completed` and `turn.failed`?
 
 Async orchestration becomes reviewable when its states and terminal transitions are explicit.
