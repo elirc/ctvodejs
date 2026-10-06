@@ -7,7 +7,7 @@ capabilities. `@ctvodejs/tools` registers three built-ins:
 - `list_directory` returns a sorted, bounded entry list.
 - `code_search` recursively finds one literal string in bounded UTF-8 workspace files.
 
-Both canonicalize the workspace root and target before access, rejecting lexical traversal and
+All three canonicalize the workspace root and target before access, rejecting lexical traversal and
 symlink or junction escapes. Output and entry limits are enforced by the host even if model-provided
 arguments request more. Binary files are rejected rather than silently corrupting their content.
 
@@ -67,6 +67,17 @@ comment, identify:
 2. Where an advertised name becomes executable capability.
 3. Why checking a path string prefix would miss a symlink escape.
 4. Why a tool error stops the loop instead of being treated as successful model context.
+
+**Check:** your answers name `parseArguments` (`packages/tools/src/registry.ts:41-69`) for 1, the
+`#tools.has(name)` lookup (`registry.ts:106-109`) for 2, `ensureWorkspaceContained`
+(`packages/safety/src/workspace.ts:53-62`, called from `read-tools.ts:66`) for 3, and the `break` in
+`packages/core/src/agent-session.ts:245-247` for 4. Then run
+`pnpm --filter @ctvodejs/tools exec vitest run src/read-tools.test.ts` (after `pnpm install`) and
+confirm "rejects traversal and symlink or junction escapes as tool errors" passes.
+
+Note what the registry does *not* do: it never validates arguments against the advertised JSON Schema.
+`read-tools.ts` validates `max_bytes` itself with `limitedInteger` (line 65). Every new tool must do the
+same.
 
 The key lesson is that schema advertisement is documentation; host-side enforcement is authority.
 

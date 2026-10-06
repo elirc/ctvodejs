@@ -31,8 +31,12 @@ transactional database are not part of this slice.
 
 ## Hot-path rule
 
-Persistence does not authorize loading an old transcript into the model context. The future agent
-loop will keep live messages in memory; replay is for resume, compaction, debugging, and analytics.
+Persistence does not authorize loading an old transcript into the model context. The agent loop
+(`packages/core/src/agent-session.ts`) keeps live messages in memory and only writes to the store
+through the `EventJournal` interface (`append`, `flush`, `manifest`; `packages/core/src/journal.ts:3-7`).
+It reads nothing back except `manifest()` counts at construction (`agent-session.ts:151,156`). Prior
+messages enter a session only if a caller passes `initial_messages`, and no CLI command does today.
+Replay is for resume, compaction, debugging, and analytics.
 
 ## Review exercise
 
@@ -42,5 +46,11 @@ bounded read used by `reconstructTurn`. Then explain in a PR comment:
 1. Which files can be deleted and rebuilt without losing history?
 2. Which crash states are detected by comparing `manifest.log_size_bytes` with `events.jsonl`?
 3. Why is ignoring a partial final line acceptable while ignoring a malformed middle line is not?
+
+**Check:** for 1, both `manifest.json` and `index/turns.json` (the generation counter is bumped in
+`packages/session-store/src/session-store.ts:225-226` and compared at line 269). For 2, a truncated
+tail and appends that never reached the derived files. For 3, point to the truncation at
+`session-store.ts:327-328` and the test "rejects corruption in a complete interior line". Confirm with
+`pnpm --filter @ctvodejs/session-store exec vitest run src/session-store.test.ts` after `pnpm install`.
 
 This is the source-of-truth test: when two files disagree, the design must say which one wins.

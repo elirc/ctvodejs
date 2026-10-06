@@ -76,3 +76,9 @@ For a GitHub review, use this structure:
 2. **Evidence:** identify the first snapshot, second snapshot, and comparison.
 3. **Regression test:** link the test that performs a concurrent write inside the approval callback.
 4. **Residual risk:** name the narrow replacement race that portable Node APIs cannot fully close.
+
+**Check:** the test is "detects replace and create races after approval without overwriting them"
+(`packages/tools/src/write-file-tool.test.ts:231`). The second snapshot and comparison are at
+`packages/tools/src/write-file-tool.ts:258-261`; the residual window is between that comparison and the
+`rename` at line 264. Run `pnpm --filter @ctvodejs/tools exec vitest run src/write-file-tool.test.ts`
+after `pnpm install`.

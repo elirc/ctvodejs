@@ -79,5 +79,11 @@ pnpm --filter ctvodejs start -- agent-patch-demo
 5. Leave a GitHub review comment phrased as a question with evidence, then resolve it only after the code
    or explanation answers the risk.
 
+**Check:** `commitTransaction` starts at `packages/tools/src/apply-patch-tool.ts:484`; the
+backup rename is at line 496 and the exclusive `link` publish at line 501. The tests for steps 2 and 4
+are "aborts every change when any preview becomes stale" and "rolls back earlier changes when a later
+filesystem step fails" in `apply-patch-tool.test.ts`. Run
+`pnpm --filter @ctvodejs/tools exec vitest run src/apply-patch-tool.test.ts` after `pnpm install`.
+
 This workflow teaches a useful review habit: verify safety claims by following state transitions and
 their regression tests, not by trusting words such as “transactional” in a function name.

@@ -50,11 +50,60 @@ pnpm --filter ctvodejs start -- agent-command-demo allow custom-tool run
 `custom-tool` is intentionally outside the allowlist, which guarantees the demo reaches the approval
 resolver. An allowlisted read-only command skips the prompt by design.
 
-## Review exercise
+## Where the boundaries live
 
-Review the denial path first. Prove that the executor is called zero times, then trace
-`permission.requested` and `permission.resolved` into the session journal. Repeat for an approved
-invocation and prove that execution happens exactly once and only after the resolved event.
+All paths are under `packages/tools/src/command-tool.ts` unless noted.
+
+| Step | Code |
+| --- | --- |
+| Reject unknown argument names, validate types and limits | `invocationFromArguments`, lines 79-97 |
+| Require a persisted event sink before anything else | lines 245-247 |
+| Policy evaluation | line 249 (`dependencies.policy.evaluate`) |
+| `forbidden` returns an error result without asking anyone | lines 133-140 |
+| `permission.requested` persisted before the resolver runs | line 142 |
+| Already-aborted signal, resolver throw, or an invalid decision string all become `cancelled` | lines 147-168 |
+| `permission.resolved` persisted with `wait_ms` | lines 171-176 |
+| Non-`allow` decisions map to `permission_rejected` / `followup` / `permission_cancelled` | `permissionOutcome`, lines 106-122 |
+| Executor called once, with `approved` only for `needs_approval` | lines 257-272 |
+| Executor lifecycle events are written in order through a promise chain; the first write error is rethrown | lines 255-276 |
+
+The `ToolRegistry` catches that rethrown error and turns it into an `error` result
+(`packages/tools/src/registry.ts:114-124`), so the agent loop never sees an uncaught exception.
+
+Note the defaults: `timeout_ms` defaults to 30 seconds and is capped at 10 minutes; output defaults to
+and is capped at 1 MiB (lines 8-11). The executor applies its own policy check again before spawning
+(`packages/exec/src/process-executor.ts:105-124`).
+
+## Exercises
+
+Run the tool tests after `pnpm install`:
+
+```sh
+pnpm --filter @ctvodejs/tools exec vitest run src/command-tool.test.ts
+```
+
+**1. Denial path (easy).**
+Goal: prove the executor is never called when approval is denied.
+Hint: `start` runs `node dist/index.js`, so run `pnpm build` once first. The demo persists its events
+with `SessionEventStore` under the directory the script runs in; `pnpm --filter` runs scripts inside
+`apps/cli`.
+**Check:** `pnpm --filter ctvodejs start -- agent-command-demo deny custom-tool run` prints
+`Command execution deny.` followed by `Session: command-demo-<uuid>`. In
+`apps/cli/.ctvodejs/sessions/<that id>/events.jsonl`, `permission.requested` and `permission.resolved`
+(with `"decision":"deny"`) appear, and no `command_execution` item does. Repeat with `allow`: a
+`command_execution` item now appears **after** `permission.resolved`.
+
+**2. Approval ordering (medium).**
+Goal: in the test "persists approval before executing an approved command exactly once", find the
+assertion that proves execution happens after `permission.resolved`.
+**Check:** you can quote the assertion and explain which line in `command-tool.ts` would have to move
+for it to fail.
+
+**3. Hostile resolver (medium).**
+Goal: predict the result when the approval resolver returns the string `"yes"`.
+**Check:** your answer is `outcome: "permission_cancelled"` with content starting
+`Approval resolution failed safely: approval resolver returned an invalid decision`, from lines
+160-163 and 180-185.
 
 When leaving a GitHub review comment, state the invariant, point to the enforcing code, and name the
 test that would fail if the invariant regressed. That structure makes feedback actionable.

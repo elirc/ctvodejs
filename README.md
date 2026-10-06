@@ -22,6 +22,8 @@ pnpm --filter ctvodejs start -- mcp-http-demo
 pnpm --filter ctvodejs start -- mcp-server-check <name> [vtcode.toml]
 pnpm --filter ctvodejs start -- provider-check openai
 pnpm --filter ctvodejs start -- provider-check anthropic
+pnpm --filter ctvodejs start -- provider-check openrouter
+pnpm --filter ctvodejs start -- skills-list
 pnpm --filter ctvodejs start -- exec-policy git status
 pnpm --filter ctvodejs start -- session-list
 pnpm --filter ctvodejs start -- session-inspect <session-id>
@@ -58,6 +60,23 @@ VTCode's authoritative `ThreadEvent` contract.
 - `docs/adr` records decisions that should survive individual pull requests.
 - `docs/migration-roadmap.md` maps Rust crates to planned TypeScript packages.
 - `CONTRIBUTING.md` explains the issue-to-PR workflow used by this project.
+
+## Suggested reading order
+
+Each doc below ends with exercises that have a concrete **Check**. Read the doc, then the named source
+file, then its test.
+
+1. [`docs/llm-streaming-contract.md`](docs/llm-streaming-contract.md) → `packages/llm/src/stream.ts`
+2. [`docs/agent-runtime.md`](docs/agent-runtime.md) → `packages/core/src/agent-session.ts`, `lifecycle.ts`
+3. [`docs/read-only-tools.md`](docs/read-only-tools.md) → `packages/tools/src/registry.ts`, `read-tools.ts`
+4. [`docs/command-execution-security.md`](docs/command-execution-security.md) → `packages/safety/src/policy.ts`, `packages/exec/src/process-executor.ts`
+5. [`docs/approval-gated-commands.md`](docs/approval-gated-commands.md) → `packages/tools/src/command-tool.ts`
+6. [`docs/session-store.md`](docs/session-store.md) → `packages/session-store/src/session-store.ts`
+7. [`docs/previewed-file-writes.md`](docs/previewed-file-writes.md) and [`docs/transactional-apply-patch.md`](docs/transactional-apply-patch.md)
+8. [`docs/mcp.md`](docs/mcp.md), [`docs/skills.md`](docs/skills.md), and [`docs/config-quick-reference.md`](docs/config-quick-reference.md)
+
+The test suite has 45 `*.test.ts` files containing 273 `it(...)` cases plus 15 parameterized
+`it.each` tables (counted from source on 2026-10-06; Vitest reports more because `it.each` expands).
 
 ## Status
 

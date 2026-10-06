@@ -17,6 +17,21 @@ focused commits, and reviewable pull requests are part of the product quality.
 8. Respond to review in new commits; avoid hiding learning history with a force
    push while a junior engineer is following the PR.
 
+## Running a focused test loop
+
+`pnpm check` runs format, lint, build, typecheck, and every package's tests. While iterating, run one
+package or one file instead. Package names are `@ctvodejs/<folder>` under `packages/` and `ctvodejs`
+for `apps/cli`:
+
+```sh
+pnpm --filter @ctvodejs/core test
+pnpm --filter @ctvodejs/core exec vitest run src/agent-session.test.ts -t "whitespace-only"
+```
+
+`pnpm --filter ctvodejs start -- <command>` runs the compiled CLI (`node dist/index.js`), so run
+`pnpm build` after changing source. CI (`.github/workflows/ci.yml`) runs `pnpm install --frozen-lockfile`
+then `pnpm check` on Node 22.
+
 ## What good review looks like
 
 Review behavior, boundaries, and tests before style. Ask questions that explain
